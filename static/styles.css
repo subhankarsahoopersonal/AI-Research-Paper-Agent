@@ -327,6 +327,11 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
   align-items: start;
 }
 
+.workbench.has-results {
+  grid-template-columns: 300px minmax(0, 1fr) 180px;
+  gap: 36px;
+}
+
 .workbench.is-entering {
   animation: panelReveal var(--dur-base) var(--ease-out-expo);
 }
@@ -672,10 +677,11 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
 .swatch-para { background: var(--signal-amber); }
 .swatch-related { background: var(--academic-teal); }
 
-/* Rail TOC */
-.rail-toc {
-  border-top: 1px solid var(--rule-frost);
-  padding-top: 16px;
+/* Right-Top Section Outline */
+.toc-rail {
+  position: sticky;
+  top: 88px;
+  align-self: start;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -868,6 +874,7 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
   border: 1px solid var(--rule-frost);
   border-radius: var(--radius-md);
   padding: 26px 28px;
+  scroll-margin-top: 84px;
   animation: settleIn var(--dur-reveal) var(--ease-out-expo) both;
 }
 
@@ -1430,6 +1437,29 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
 }
 
 /* ==================== Responsive ==================== */
+@media (max-width: 1120px) {
+  .workbench.has-results {
+    grid-template-columns: 300px minmax(0, 1fr);
+  }
+
+  .toc-rail {
+    position: static;
+    grid-column: 2;
+    grid-row: 1;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--rule-frost);
+    margin-bottom: -16px;
+  }
+
+  .workbench.has-results .reading-desk {
+    grid-column: 2;
+    grid-row: 2;
+  }
+}
+
 @media (max-width: 960px) {
   .topbar-inner {
     padding: 0 18px;
@@ -1440,9 +1470,25 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
     padding: 24px 18px 60px;
   }
 
-  .workbench {
+  .workbench,
+  .workbench.has-results {
     grid-template-columns: 1fr;
     gap: 28px;
+  }
+
+  .toc-rail,
+  .workbench.has-results .reading-desk {
+    grid-column: 1;
+    grid-row: auto;
+  }
+
+  .toc-rail {
+    order: 2;
+    margin-bottom: 0;
+  }
+
+  .workbench.has-results .reading-desk {
+    order: 3;
   }
 
   .control-rail {
@@ -1558,6 +1604,7 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
   .skip-link,
   .topbar,
   .control-rail,
+  .toc-rail,
   .report-actions,
   .toast {
     display: none !important;

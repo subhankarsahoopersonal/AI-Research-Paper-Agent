@@ -249,10 +249,17 @@
   });
 
   window.addEventListener("hashchange", () => {
-    switchTab(window.location.hash === "#originality" ? "plagiarism" : "gaps");
+    const hash = window.location.hash;
+    if (hash === "#originality" || hash.startsWith("#plag-")) {
+      switchTab("plagiarism", false, false);
+    } else if (hash === "#gaps" || hash.startsWith("#gaps-")) {
+      switchTab("gaps", false, false);
+    }
   });
 
-  switchTab(window.location.hash === "#originality" ? "plagiarism" : "gaps", false, false);
+  const initialHash = window.location.hash;
+  const startInPlag = initialHash === "#originality" || initialHash.startsWith("#plag-");
+  switchTab(startInPlag ? "plagiarism" : "gaps", false, false);
   requestAnimationFrame(() => {
     positionTabIndicator(tabGaps.getAttribute("aria-selected") === "true" ? tabGaps : tabPlag);
   });
@@ -264,6 +271,8 @@
 
   // ---------- View State Helpers ----------
   function setDeskState(prefix, state) {
+    const panel = prefix === "gaps" ? panelGaps : panelPlag;
+    panel.classList.toggle("has-results", state === "results");
     $(`#${prefix}-empty`).hidden = state !== "empty";
     $(`#${prefix}-loading`).hidden = state !== "loading";
     $(`#${prefix}-error`).hidden = state !== "error";
