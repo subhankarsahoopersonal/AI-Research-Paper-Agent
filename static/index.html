@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Folio — Research Gap &amp; Originality Desk</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,500;6..72,600&family=Source+Sans+3:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/">
+        <svg class="brand-mark" width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M5 4.5C5 3.67 5.67 3 6.5 3H17.5C18.33 3 19 3.67 19 4.5V20L12 16L5 20V4.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+          <path d="M9 8H15M9 11.5H13" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        </svg>
+        <span class="brand-name">Folio</span>
+      </a>
+
+      <nav class="mode-tabs" role="tablist" aria-label="Workspace mode">
+        <button
+          id="tab-gaps"
+          class="mode-tab"
+          role="tab"
+          type="button"
+          aria-selected="true"
+          aria-controls="panel-gaps"
+        >Research gaps</button>
+        <button
+          id="tab-plagiarism"
+          class="mode-tab"
+          role="tab"
+          type="button"
+          aria-selected="false"
+          aria-controls="panel-plagiarism"
+        >Originality check</button>
+      </nav>
+
+      <div class="topbar-meta">
+        <span id="health-status" class="health-pill" data-state="checking" title="Backend connection status">
+          <span class="health-dot" aria-hidden="true"></span>
+          <span id="health-label">Checking API</span>
+        </span>
+        <a class="docs-link" href="/docs" target="_blank" rel="noopener noreferrer">API docs</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- ======================== RESEARCH GAPS VIEW ======================== -->
+    <section id="panel-gaps" class="workbench" role="tabpanel" aria-labelledby="tab-gaps">
+      <aside class="control-rail">
+        <div class="rail-intro">
+          <h1 class="rail-title">Find open research gaps</h1>
+          <p class="rail-copy">Search OpenAlex and arXiv, review open-access limitations, and surface verified literature gaps.</p>
+        </div>
+
+        <form id="gaps-form" class="desk-form" novalidate>
+          <div class="field">
+            <label for="gap-topic">Research topic</label>
+            <textarea
+              id="gap-topic"
+              name="topic"
+              rows="3"
+              required
+              minlength="5"
+              placeholder="e.g. Federated learning for edge IoT anomaly detection"
+            ></textarea>
+            <p class="field-hint">At least 5 characters. Specific method or domain terms return tighter matches.</p>
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label for="gap-year">Published from</label>
+              <input id="gap-year" name="year_from" type="number" min="2000" max="2026" value="2022" required>
+            </div>
+            <div class="field">
+              <label for="gap-max">Papers to analyze</label>
+              <input id="gap-max" name="max_papers" type="number" min="3" max="20" value="10" required>
+            </div>
+          </div>
+
+          <button id="gaps-submit" class="btn-primary" type="submit">Find research gaps</button>
+        </form>
+
+        <div class="sample-topics">
+          <p class="sample-label">Try an example topic</p>
+          <div class="sample-list">
+            <button type="button" class="sample-chip" data-topic="Federated learning for edge IoT anomaly detection">Federated learning for edge IoT anomaly detection</button>
+            <button type="button" class="sample-chip" data-topic="Disability bias in biometric recognition and AI hiring">Disability bias in biometric recognition</button>
+            <button type="button" class="sample-chip" data-topic="Quantized speech models on low-power microcontrollers">Quantized speech on microcontrollers</button>
+          </div>
+        </div>
+
+        <nav id="gaps-toc" class="rail-toc" aria-label="Report sections" hidden>
+          <a href="#gaps-summary">Summary</a>
+          <a href="#gaps-findings">Research gaps</a>
+          <a href="#gaps-matrix">Paper comparison</a>
+          <a href="#gaps-sources">Verified sources</a>
+        </nav>
+      </aside>
+
+      <div class="reading-desk" aria-live="polite">
+        <div id="gaps-empty" class="empty-state">
+          <svg class="empty-illustration" width="44" height="44" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+            <rect x="7" y="8" width="26" height="32" rx="2" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M13 16H27M13 22H27M13 28H21" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            <circle cx="33" cy="31" r="7" fill="#F8FAFC" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M38 36L42.5 40.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+          <h2>No literature review yet</h2>
+          <p>Enter a topic on the left or choose an example to run a live search across OpenAlex and arXiv. Every cited DOI is verified against retrieved papers before display.</p>
+        </div>
+
+        <div id="gaps-loading" class="loading-sheet" hidden>
+          <div class="loading-header">
+            <span class="spinner" aria-hidden="true"></span>
+            <div>
+              <h2>Analyzing recent literature</h2>
+              <p id="gaps-stage">Planning focused academic search queries…</p>
+            </div>
+          </div>
+          <ol class="stage-list" id="gaps-stages">
+            <li data-step="0">Expand topic into academic search queries</li>
+            <li data-step="1">Retrieve and deduplicate OpenAlex &amp; arXiv records</li>
+            <li data-step="2">Rank papers by semantic relevance to your topic</li>
+            <li data-step="3">Extract limitations from open-access PDFs</li>
+            <li data-step="4">Synthesize gaps and verify every cited DOI</li>
+          </ol>
+        </div>
+
+        <div id="gaps-error" class="error-banner" role="alert" hidden>
+          <h2 id="gaps-error-title">Could not complete the literature search</h2>
+          <p id="gaps-error-detail"></p>
+          <button type="button" class="btn-secondary" id="gaps-retry">Try again</button>
+        </div>
+
+        <div id="gaps-results" class="results-flow" hidden></div>
+      </div>
+    </section>
+
+    <!-- ======================== ORIGINALITY CHECK VIEW ======================== -->
+    <section id="panel-plagiarism" class="workbench" role="tabpanel" aria-labelledby="tab-plagiarism" hidden>
+      <aside class="control-rail">
+        <div class="rail-intro">
+          <h1 class="rail-title">Check a manuscript</h1>
+          <p class="rail-copy">Upload a draft to flag verbatim overlap, detect paraphrased arguments, and surface related citations.</p>
+        </div>
+
+        <form id="plag-form" class="desk-form" novalidate>
+          <div class="field">
+            <label for="plag-file">Manuscript file</label>
+            <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Choose or drop a PDF, DOCX, or TXT file">
+              <input id="plag-file" name="file" type="file" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" class="sr-only">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M12 16V4M12 4L7.5 8.5M12 4L16.5 8.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M4 16V18.5C4 19.33 4.67 20 5.5 20H18.5C19.33 20 20 19.33 20 18.5V16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+              </svg>
+              <span class="dropzone-primary" id="dropzone-primary">Drop a manuscript here</span>
+              <span class="dropzone-secondary" id="dropzone-secondary">PDF, DOCX, or TXT (references removed automatically)</span>
+            </div>
+          </div>
+
+          <div id="file-selected-row" class="file-pill" hidden>
+            <span id="file-selected-name" class="file-pill-name"></span>
+            <button type="button" id="file-clear-btn" class="icon-btn" aria-label="Remove selected file">Remove</button>
+          </div>
+
+          <button id="plag-submit" class="btn-primary" type="submit" disabled>Check manuscript</button>
+        </form>
+
+        <div class="method-notes">
+          <p class="sample-label">How passages are checked</p>
+          <ul class="method-list">
+            <li><span class="swatch swatch-exact"></span><strong>Exact or patchwork</strong> — MinHash LSH shingle overlap</li>
+            <li><span class="swatch swatch-para"></span><strong>Paraphrase</strong> — Semantic embeddings plus reviewer check</li>
+            <li><span class="swatch swatch-related"></span><strong>Related citation</strong> — Same domain with distinct claims</li>
+          </ul>
+        </div>
+
+        <nav id="plag-toc" class="rail-toc" aria-label="Report sections" hidden>
+          <a href="#plag-summary">Summary</a>
+          <a href="#plag-matches">Flagged passages</a>
+          <a href="#plag-related">Related citations</a>
+        </nav>
+      </aside>
+
+      <div class="reading-desk" aria-live="polite">
+        <div id="plag-empty" class="empty-state">
+          <svg class="empty-illustration" width="44" height="44" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+            <rect x="8" y="6" width="22" height="32" rx="2" stroke="currentColor" stroke-width="1.6"/>
+            <rect x="18" y="10" width="22" height="32" rx="2" fill="#F8FAFC" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M23 19H35M23 25H35M23 31H30" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+          <h2>No manuscript uploaded yet</h2>
+          <p>Choose a draft on the left to compare each paragraph against open-access abstracts from OpenAlex and arXiv. Flagged passages show side-by-side excerpts and reviewer reasoning.</p>
+        </div>
+
+        <div id="plag-loading" class="loading-sheet" hidden>
+          <div class="loading-header">
+            <span class="spinner" aria-hidden="true"></span>
+            <div>
+              <h2>Reviewing manuscript originality</h2>
+              <p id="plag-stage">Extracting clean paragraphs and queries…</p>
+            </div>
+          </div>
+          <ol class="stage-list" id="plag-stages">
+            <li data-step="0">Extract text and remove the references section</li>
+            <li data-step="1">Retrieve matching OpenAlex &amp; arXiv abstracts</li>
+            <li data-step="2">Screen exact and patchwork overlap via MinHash LSH</li>
+            <li data-step="3">Score semantic similarity with Gemini embeddings</li>
+            <li data-step="4">Verify paraphrases against full source abstracts</li>
+          </ol>
+        </div>
+
+        <div id="plag-error" class="error-banner" role="alert" hidden>
+          <h2 id="plag-error-title">Could not check the manuscript</h2>
+          <p id="plag-error-detail"></p>
+          <button type="button" class="btn-secondary" id="plag-retry">Try again</button>
+        </div>
+
+        <div id="plag-results" class="results-flow" hidden></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,756 @@
+(() => {
+  "use strict";
+
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+  // ---------- Safe DOM helpers ----------
+  function el(tag, attrs = {}, children = []) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === null || v === undefined || v === false) continue;
+      if (k === "class") node.className = v;
+      else if (k === "text") node.textContent = v;
+      else if (k === "href") {
+        const safe = safeUrl(v);
+        if (safe) node.setAttribute("href", safe);
+      } else if (k.startsWith("on") && typeof v === "function") {
+        node.addEventListener(k.slice(2), v);
+      } else {
+        node.setAttribute(k, v === true ? "" : String(v));
+      }
+    }
+    const list = Array.isArray(children) ? children : [children];
+    for (const child of list) {
+      if (child === null || child === undefined || child === false) continue;
+      node.appendChild(typeof child === "string" ? document.createTextNode(child) : child);
+    }
+    return node;
+  }
+
+  function safeUrl(raw) {
+    if (!raw || typeof raw !== "string") return "";
+    const trimmed = raw.trim();
+    if (/^https?:\/\//i.test(trimmed)) return trimmed;
+    return "";
+  }
+
+  function shortDoiLabel(raw) {
+    if (!raw) return "Source";
+    const s = String(raw).trim();
+    const arxivMatch = s.match(/arxiv(?:\.org\/(?:abs|pdf)\/|[./:])(\d{4}\.\d{4,5}(?:v\d+)?)/i);
+    if (arxivMatch) return `arXiv:${arxivMatch[1]}`;
+    const doiMatch = s.match(/doi\.org\/(.+)/i);
+    if (doiMatch) return doiMatch[1].length > 34 ? `${doiMatch[1].slice(0, 31)}…` : doiMatch[1];
+    return s.length > 34 ? `${s.slice(0, 31)}…` : s;
+  }
+
+  function showToast(message) {
+    const toast = $("#toast");
+    toast.textContent = message;
+    toast.hidden = false;
+    clearTimeout(showToast._timer);
+    showToast._timer = setTimeout(() => {
+      toast.hidden = true;
+    }, 2600);
+  }
+
+  async function copyText(text, okMsg) {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(okMsg);
+    } catch {
+      showToast("Copy failed — select text manually.");
+    }
+  }
+
+  function startStageStepper(listId, stageTextId, messages, intervalMs = 2800) {
+    const items = $$(`#${listId} li`);
+    const textEl = $(`#${stageTextId}`);
+    let idx = 0;
+    const render = () => {
+      items.forEach((li, i) => {
+        li.classList.toggle("is-done", i < idx);
+        li.classList.toggle("is-active", i === idx);
+      });
+      if (textEl && messages[idx]) textEl.textContent = messages[idx];
+    };
+    render();
+    const timer = setInterval(() => {
+      if (idx < items.length - 1) {
+        idx += 1;
+        render();
+      }
+    }, intervalMs);
+    return () => clearInterval(timer);
+  }
+
+  // ---------- Health check ----------
+  async function checkHealth() {
+    const pill = $("#health-status");
+    const label = $("#health-label");
+    try {
+      const resp = await fetch("/health");
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      pill.dataset.state = "ok";
+      label.textContent = "API ready";
+    } catch {
+      pill.dataset.state = "error";
+      label.textContent = "API unreachable";
+    }
+  }
+
+  // ---------- Mode Tabs ----------
+  const tabGaps = $("#tab-gaps");
+  const tabPlag = $("#tab-plagiarism");
+  const panelGaps = $("#panel-gaps");
+  const panelPlag = $("#panel-plagiarism");
+
+  function switchTab(mode) {
+    const isGaps = mode === "gaps";
+    tabGaps.setAttribute("aria-selected", String(isGaps));
+    tabPlag.setAttribute("aria-selected", String(!isGaps));
+    panelGaps.hidden = !isGaps;
+    panelPlag.hidden = isGaps;
+    history.replaceState(null, "", isGaps ? "#gaps" : "#originality");
+  }
+
+  tabGaps.addEventListener("click", () => switchTab("gaps"));
+  tabPlag.addEventListener("click", () => switchTab("plagiarism"));
+
+  if (window.location.hash === "#originality") {
+    switchTab("plagiarism");
+  }
+
+  // ---------- View State Helpers ----------
+  function setDeskState(prefix, state) {
+    $(`#${prefix}-empty`).hidden = state !== "empty";
+    $(`#${prefix}-loading`).hidden = state !== "loading";
+    $(`#${prefix}-error`).hidden = state !== "error";
+    $(`#${prefix}-results`).hidden = state !== "results";
+    $(`#${prefix}-toc`).hidden = state !== "results";
+  }
+
+  function showError(prefix, title, detail) {
+    $(`#${prefix}-error-title`).textContent = title;
+    $(`#${prefix}-error-detail`).textContent = detail;
+    setDeskState(prefix, "error");
+  }
+
+  async function extractErrorDetail(resp) {
+    try {
+      const data = await resp.json();
+      if (typeof data.detail === "string") return data.detail;
+      if (Array.isArray(data.detail)) {
+        return data.detail.map((d) => `${(d.loc || []).slice(-1)[0] || "field"}: ${d.msg}`).join("; ");
+      }
+      return JSON.stringify(data);
+    } catch {
+      return `Request failed with status ${resp.status}.`;
+    }
+  }
+
+  // ==================== RESEARCH GAPS WORKFLOW ====================
+  $$(".sample-chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      $("#gap-topic").value = btn.dataset.topic || "";
+      $("#gap-topic").focus();
+    });
+  });
+
+  function formatGapMarkdown(data) {
+    const lines = [`# Research Gaps: ${data.topic}`, ""];
+    lines.push(`Papers analyzed: ${data.papers_analyzed}`);
+    if (data.queries_used?.length) {
+      lines.push(`Queries used: ${data.queries_used.join("; ")}`);
+    }
+    lines.push("", "## Identified research gaps", "");
+    const gaps = data.report?.research_gaps || [];
+    gaps.forEach((g, i) => {
+      lines.push(`### ${i + 1}. ${g.gap_title} (${g.gap_type || "Gap"})`);
+      lines.push(g.why_it_matters || "");
+      if (g.proposed_research_question) {
+        lines.push(`- **Proposed research question:** ${g.proposed_research_question}`);
+      }
+      if (g.evidence_dois?.length) {
+        lines.push(`- **Evidence:** ${g.evidence_dois.join(", ")}`);
+      }
+      lines.push("");
+    });
+    const sources = data.sources || [];
+    if (sources.length) {
+      lines.push("## Verified sources", "");
+      sources.forEach((s, i) => {
+        lines.push(`${i + 1}. ${s.title} (${s.year || "n.d."}) — ${s.doi || s.pdf_url || ""}`);
+      });
+    }
+    return lines.join("\n");
+  }
+
+  function renderGapResults(data) {
+    const container = $("#gaps-results");
+    container.innerHTML = "";
+
+    if (data.error) {
+      showError("gaps", "No matching papers found", data.error);
+      return;
+    }
+
+    const report = data.report || {};
+    const gaps = Array.isArray(report.research_gaps) ? report.research_gaps : [];
+    const matrix = Array.isArray(report.comparison_matrix) ? report.comparison_matrix : [];
+    const sources = Array.isArray(data.sources) ? data.sources : [];
+
+    // Header summary
+    const header = el("article", { id: "gaps-summary", class: "report-header" }, [
+      el("div", { class: "report-header-top" }, [
+        el("h2", { class: "report-title", text: data.topic }),
+        el("div", { class: "report-actions" }, [
+          el("button", {
+            type: "button",
+            class: "btn-secondary",
+            text: "Copy markdown",
+            onclick: () => copyText(formatGapMarkdown(data), "Copied markdown report"),
+          }),
+          el("button", {
+            type: "button",
+            class: "btn-secondary",
+            text: "Copy JSON",
+            onclick: () => copyText(JSON.stringify(data, null, 2), "Copied JSON response"),
+          }),
+        ]),
+      ]),
+      el("div", { class: "summary-stats" }, [
+        el("div", { class: "stat-item" }, [
+          el("span", { class: "stat-value is-teal", text: String(gaps.length) }),
+          el("span", { class: "stat-label", text: gaps.length === 1 ? "research gap" : "research gaps" }),
+        ]),
+        el("div", { class: "stat-item" }, [
+          el("span", { class: "stat-value", text: String(data.papers_analyzed ?? sources.length) }),
+          el("span", { class: "stat-label", text: "papers analyzed" }),
+        ]),
+        el("div", { class: "stat-item" }, [
+          el("span", { class: "stat-value", text: String(matrix.length) }),
+          el("span", { class: "stat-label", text: "compared studies" }),
+        ]),
+        el("div", { class: "stat-item" }, [
+          el("span", { class: "stat-value", text: String(data.dropped_hallucinated_citations ?? 0) }),
+          el("span", { class: "stat-label", text: "unverified DOIs removed" }),
+        ]),
+      ]),
+      data.queries_used?.length
+        ? el("div", { class: "query-row" }, [
+            el("span", { class: "query-caption", text: "Search queries:" }),
+            ...data.queries_used.map((q) => el("span", { class: "query-chip", text: q })),
+          ])
+        : null,
+    ]);
+    container.appendChild(header);
+
+    // Research gaps section
+    const gapSection = el("section", { id: "gaps-findings", class: "section-block" }, [
+      el("div", { class: "section-heading" }, [
+        el("h2", { text: "Identified research gaps" }),
+        el("span", { class: "section-count", text: `${gaps.length} grounded findings` }),
+      ]),
+    ]);
+
+    if (!gaps.length) {
+      gapSection.appendChild(
+        el("div", { class: "all-clear-note", text: "No distinct research gaps were synthesized from the retrieved abstracts. Try broadening your topic or lowering the starting year." })
+      );
+    } else {
+      const gapList = el("div", { class: "gap-list" });
+      for (const g of gaps) {
+        const typeLabel = g.gap_type || "Research gap";
+        const badgeClass = /contradict/i.test(typeLabel)
+          ? "badge badge-amber"
+          : /limit/i.test(typeLabel)
+          ? "badge badge-neutral"
+          : "badge badge-teal";
+
+        const evidence = Array.isArray(g.evidence_dois) ? g.evidence_dois : [];
+        gapList.appendChild(
+          el("article", { class: "gap-entry" }, [
+            el("div", { class: "gap-entry-head" }, [
+              el("h3", { class: "gap-title", text: g.gap_title || "Untitled gap" }),
+              el("span", { class: badgeClass, text: typeLabel }),
+            ]),
+            g.why_it_matters ? el("p", { class: "gap-why", text: g.why_it_matters }) : null,
+            g.proposed_research_question
+              ? el("div", { class: "gap-rq" }, [
+                  el("span", { class: "gap-rq-label", text: "Proposed research question" }),
+                  el("p", { class: "gap-rq-text", text: g.proposed_research_question }),
+                ])
+              : null,
+            evidence.length
+              ? el("div", { class: "evidence-links" }, [
+                  el("span", { text: "Evidence:" }),
+                  ...evidence.map((doi) =>
+                    safeUrl(doi)
+                      ? el("a", {
+                          class: "doi-pill",
+                          href: doi,
+                          target: "_blank",
+                          rel: "noopener noreferrer",
+                          text: shortDoiLabel(doi),
+                        })
+                      : el("span", { class: "query-chip", text: shortDoiLabel(doi) })
+                  ),
+                ])
+              : null,
+          ])
+        );
+      }
+      gapSection.appendChild(gapList);
+    }
+    container.appendChild(gapSection);
+
+    // Comparison matrix
+    if (matrix.length) {
+      const tbody = el("tbody");
+      for (const row of matrix) {
+        const titleCell = el("td");
+        if (safeUrl(row.doi)) {
+          titleCell.appendChild(
+            el("a", {
+              class: "matrix-paper-link",
+              href: row.doi,
+              target: "_blank",
+              rel: "noopener noreferrer",
+              text: row.title || shortDoiLabel(row.doi),
+            })
+          );
+        } else {
+          titleCell.appendChild(el("span", { text: row.title || "Untitled paper" }));
+        }
+        if (row.year) {
+          titleCell.appendChild(el("span", { class: "matrix-year", text: String(row.year) }));
+        }
+
+        tbody.appendChild(
+          el("tr", {}, [
+            titleCell,
+            el("td", { text: row.methodology || "—" }),
+            el("td", { text: row.datasets_or_domain || "—" }),
+            el("td", { text: row.key_limitation || "—" }),
+          ])
+        );
+      }
+
+      container.appendChild(
+        el("section", { id: "gaps-matrix", class: "section-block" }, [
+          el("div", { class: "section-heading" }, [
+            el("h2", { text: "Paper comparison" }),
+            el("span", { class: "section-count", text: `${matrix.length} studies` }),
+          ]),
+          el("div", { class: "table-wrap" }, [
+            el("table", { class: "matrix-table" }, [
+              el("thead", {}, [
+                el("tr", {}, [
+                  el("th", { text: "Paper" }),
+                  el("th", { text: "Methodology" }),
+                  el("th", { text: "Datasets or domain" }),
+                  el("th", { text: "Key limitation" }),
+                ]),
+              ]),
+              tbody,
+            ]),
+          ]),
+        ])
+      );
+    }
+
+    // Verified sources
+    if (sources.length) {
+      const list = el("ol", { class: "sources-list" });
+      sources.forEach((s, idx) => {
+        const links = [];
+        if (safeUrl(s.doi)) {
+          links.push(
+            el("a", {
+              href: s.doi,
+              target: "_blank",
+              rel: "noopener noreferrer",
+              text: shortDoiLabel(s.doi),
+            })
+          );
+        }
+        if (safeUrl(s.pdf_url) && s.pdf_url !== s.doi) {
+          links.push(
+            el("a", {
+              href: s.pdf_url,
+              target: "_blank",
+              rel: "noopener noreferrer",
+              text: "Open PDF",
+            })
+          );
+        }
+
+        list.appendChild(
+          el("li", { class: "source-item" }, [
+            el("span", { class: "source-num", text: `${idx + 1}.` }),
+            el("div", {}, [
+              el("div", { class: "source-title", text: s.title || "Untitled" }),
+              links.length ? el("div", { class: "source-meta" }, links) : null,
+            ]),
+            el("span", { class: "source-year", text: s.year ? String(s.year) : "n.d." }),
+          ])
+        );
+      });
+
+      container.appendChild(
+        el("section", { id: "gaps-sources", class: "section-block" }, [
+          el("div", { class: "section-heading" }, [
+            el("h2", { text: "Verified sources" }),
+            el("span", { class: "section-count", text: `${sources.length} retrieved papers` }),
+          ]),
+          list,
+        ])
+      );
+    }
+
+    setDeskState("gaps", "results");
+  }
+
+  async function runGapsSubmit(e) {
+    if (e) e.preventDefault();
+    const topic = $("#gap-topic").value.trim();
+    const yearFrom = Number($("#gap-year").value);
+    const maxPapers = Number($("#gap-max").value);
+
+    if (topic.length < 5) {
+      showError("gaps", "Enter a longer research topic", "Please provide at least 5 characters so the planner can build focused search queries.");
+      $("#gap-topic").focus();
+      return;
+    }
+
+    const submitBtn = $("#gaps-submit");
+    submitBtn.disabled = true;
+    setDeskState("gaps", "loading");
+    const stopStepper = startStageStepper("gaps-stages", "gaps-stage", [
+      "Expanding your topic into focused academic queries…",
+      "Searching OpenAlex and arXiv for relevant studies…",
+      "Ranking candidates by semantic relevance to your topic…",
+      "Reading limitations from open-access PDFs…",
+      "Synthesizing gaps and verifying every cited DOI…",
+    ]);
+
+    try {
+      const resp = await fetch("/find-gaps", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          topic,
+          year_from: Number.isFinite(yearFrom) ? yearFrom : 2022,
+          max_papers: Number.isFinite(maxPapers) ? maxPapers : 10,
+        }),
+      });
+      if (!resp.ok) {
+        const detail = await extractErrorDetail(resp);
+        throw new Error(detail);
+      }
+      const data = await resp.json();
+      renderGapResults(data);
+    } catch (err) {
+      showError(
+        "gaps",
+        "Could not complete the literature search",
+        `${err.message}\n\nVerify that GEMINI_API_KEY is valid in research-agent/.env and retry if a rate limit was hit.`
+      );
+    } finally {
+      stopStepper();
+      submitBtn.disabled = false;
+    }
+  }
+
+  $("#gaps-form").addEventListener("submit", runGapsSubmit);
+  $("#gaps-retry").addEventListener("click", () => runGapsSubmit());
+
+  // ==================== ORIGINALITY CHECK WORKFLOW ====================
+  let selectedFile = null;
+  const fileInput = $("#plag-file");
+  const dropzone = $("#dropzone");
+  const plagSubmit = $("#plag-submit");
+
+  function setSelectedFile(file) {
+    selectedFile = file || null;
+    const pill = $("#file-selected-row");
+    if (selectedFile) {
+      $("#file-selected-name").textContent = `${selectedFile.name} (${formatBytes(selectedFile.size)})`;
+      pill.hidden = false;
+      plagSubmit.disabled = false;
+      $("#dropzone-primary").textContent = "Replace manuscript";
+    } else {
+      fileInput.value = "";
+      pill.hidden = true;
+      plagSubmit.disabled = true;
+      $("#dropzone-primary").textContent = "Drop a manuscript here";
+    }
+  }
+
+  function formatBytes(bytes) {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  dropzone.addEventListener("click", () => fileInput.click());
+  dropzone.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      fileInput.click();
+    }
+  });
+  fileInput.addEventListener("change", () => {
+    if (fileInput.files?.[0]) setSelectedFile(fileInput.files[0]);
+  });
+  ["dragenter", "dragover"].forEach((evt) => {
+    dropzone.addEventListener(evt, (e) => {
+      e.preventDefault();
+      dropzone.classList.add("is-dragover");
+    });
+  });
+  ["dragleave", "drop"].forEach((evt) => {
+    dropzone.addEventListener(evt, (e) => {
+      e.preventDefault();
+      dropzone.classList.remove("is-dragover");
+    });
+  });
+  dropzone.addEventListener("drop", (e) => {
+    const file = e.dataTransfer?.files?.[0];
+    if (file) setSelectedFile(file);
+  });
+  $("#file-clear-btn").addEventListener("click", () => setSelectedFile(null));
+
+  function buildMatchCard(item, variant) {
+    const isExact = variant === "exact";
+    const isPara = variant === "para";
+    const typeClass = isExact ? "type-exact" : isPara ? "type-para" : "type-related";
+    const badgeClass = isExact ? "badge badge-crimson" : isPara ? "badge badge-amber" : "badge badge-teal";
+    const badgeText = isExact
+      ? "Exact or patchwork"
+      : isPara
+      ? "Paraphrase"
+      : "Related citation";
+    const simPct = typeof item.similarity === "number" ? `${Math.round(item.similarity * 100)}% match` : "";
+
+    return el("article", { class: `match-entry ${typeClass}` }, [
+      el("div", { class: "match-head" }, [
+        el("div", { class: "match-head-left" }, [
+          el("span", { class: "match-chunk-label", text: `Passage ${(item.chunk_index ?? 0) + 1}` }),
+          el("span", { class: badgeClass, text: badgeText }),
+        ]),
+        el("span", { class: "match-score", text: simPct }),
+      ]),
+      el("div", { class: "compare-grid" }, [
+        el("div", { class: "compare-col" }, [
+          el("p", { class: "compare-label", text: "Your draft" }),
+          el("p", { class: "compare-excerpt", text: item.draft_excerpt || "" }),
+        ]),
+        el("div", { class: "compare-col" }, [
+          el("p", { class: "compare-label", text: "Matched source excerpt" }),
+          el("p", { class: "compare-excerpt", text: item.matched_excerpt || "" }),
+        ]),
+      ]),
+      el("div", { class: "match-footer" }, [
+        item.reason ? el("p", { class: "match-reason", text: item.reason }) : null,
+        el("div", { class: "match-source-line" }, [
+          el("span", { text: "Source:" }),
+          safeUrl(item.matched_doi)
+            ? el("a", {
+                href: item.matched_doi,
+                target: "_blank",
+                rel: "noopener noreferrer",
+                text: item.matched_source || shortDoiLabel(item.matched_doi),
+              })
+            : el("strong", { text: item.matched_source || "Unknown source" }),
+          item.matched_doi ? el("span", { text: shortDoiLabel(item.matched_doi) }) : null,
+        ]),
+      ]),
+    ]);
+  }
+
+  function renderPlagResults(data, filename) {
+    const container = $("#plag-results");
+    container.innerHTML = "";
+
+    if (data.error) {
+      showError("plag", "Could not analyze this manuscript", data.error);
+      return;
+    }
+
+    const matches = Array.isArray(data.matches) ? data.matches : [];
+    const related = Array.isArray(data.related_citations) ? data.related_citations : [];
+    const totalChunks = Number(data.draft_chunks_analyzed || 0);
+    const exactCount = matches.filter((m) => m.match_type === "exact_or_patchwork").length;
+    const paraCount = matches.filter((m) => m.match_type !== "exact_or_patchwork").length;
+    const relatedCount = related.length;
+    const clearCount = Math.max(0, totalChunks - exactCount - paraCount - relatedCount);
+    const flaggedPct = typeof data.flagged_percentage === "number" ? data.flagged_percentage : 0;
+
+    // Header summary
+    const pctExact = totalChunks ? (exactCount / totalChunks) * 100 : 0;
+    const pctPara = totalChunks ? (paraCount / totalChunks) * 100 : 0;
+    const pctRelated = totalChunks ? (relatedCount / totalChunks) * 100 : 0;
+    const pctClear = Math.max(0, 100 - pctExact - pctPara - pctRelated);
+
+    container.appendChild(
+      el("article", { id: "plag-summary", class: "report-header" }, [
+        el("div", { class: "report-header-top" }, [
+          el("h2", { class: "report-title", text: filename || "Manuscript report" }),
+          el("div", { class: "report-actions" }, [
+            el("button", {
+              type: "button",
+              class: "btn-secondary",
+              text: "Copy JSON",
+              onclick: () => copyText(JSON.stringify(data, null, 2), "Copied JSON response"),
+            }),
+          ]),
+        ]),
+        el("div", { class: "summary-stats" }, [
+          el("div", { class: "stat-item" }, [
+            el("span", {
+              class: `stat-value ${flaggedPct > 0 ? "is-crimson" : "is-teal"}`,
+              text: `${flaggedPct.toFixed(1)}%`,
+            }),
+            el("span", { class: "stat-label", text: "flagged overlap" }),
+          ]),
+          el("div", { class: "stat-item" }, [
+            el("span", { class: "stat-value", text: String(totalChunks) }),
+            el("span", { class: "stat-label", text: totalChunks === 1 ? "passage analyzed" : "passages analyzed" }),
+          ]),
+          el("div", { class: "stat-item" }, [
+            el("span", { class: "stat-value", text: String(data.reference_papers_checked ?? 0) }),
+            el("span", { class: "stat-label", text: "papers checked" }),
+          ]),
+          el("div", { class: "stat-item" }, [
+            el("span", { class: "stat-value is-teal", text: String(relatedCount) }),
+            el("span", { class: "stat-label", text: "related citations" }),
+          ]),
+        ]),
+        totalChunks > 0
+          ? el("div", { class: "proportion-bar-wrap" }, [
+              el("div", {
+                class: "proportion-bar",
+                role: "img",
+                "aria-label": `${exactCount} exact, ${paraCount} paraphrase, ${relatedCount} related citation, ${clearCount} unflagged passages`,
+              }, [
+                pctExact > 0 ? el("span", { class: "prop-seg prop-exact", style: `width:${pctExact}%` }) : null,
+                pctPara > 0 ? el("span", { class: "prop-seg prop-para", style: `width:${pctPara}%` }) : null,
+                pctRelated > 0 ? el("span", { class: "prop-seg prop-related", style: `width:${pctRelated}%` }) : null,
+                pctClear > 0 ? el("span", { class: "prop-seg prop-clear", style: `width:${pctClear}%` }) : null,
+              ]),
+              el("div", { class: "proportion-legend" }, [
+                el("span", {}, [el("i", { class: "swatch swatch-exact" }), `${exactCount} exact`]),
+                el("span", {}, [el("i", { class: "swatch swatch-para" }), `${paraCount} paraphrase`]),
+                el("span", {}, [el("i", { class: "swatch swatch-related" }), `${relatedCount} related citation`]),
+                el("span", {}, [`${clearCount} clear`]),
+              ]),
+            ])
+          : null,
+        data.queries_used?.length
+          ? el("div", { class: "query-row" }, [
+              el("span", { class: "query-caption", text: "Search queries:" }),
+              ...data.queries_used.map((q) => el("span", { class: "query-chip", text: q })),
+            ])
+          : null,
+        data.note ? el("p", { class: "field-hint", style: "margin-top:12px", text: data.note }) : null,
+      ])
+    );
+
+    // Flagged matches
+    const matchSection = el("section", { id: "plag-matches", class: "section-block" }, [
+      el("div", { class: "section-heading" }, [
+        el("h2", { text: "Flagged passages" }),
+        el("span", { class: "section-count", text: `${matches.length} flagged` }),
+      ]),
+    ]);
+    if (!matches.length) {
+      matchSection.appendChild(
+        el("div", {
+          class: "all-clear-note",
+          text: "No verbatim or paraphrased copying was flagged across the checked open-access papers.",
+        })
+      );
+    } else {
+      const list = el("div", { class: "match-list" });
+      for (const m of matches) {
+        const variant = m.match_type === "exact_or_patchwork" ? "exact" : "para";
+        list.appendChild(buildMatchCard(m, variant));
+      }
+      matchSection.appendChild(list);
+    }
+    container.appendChild(matchSection);
+
+    // Related citations
+    const relatedSection = el("section", { id: "plag-related", class: "section-block" }, [
+      el("div", { class: "section-heading" }, [
+        el("h2", { text: "Related citations to consider" }),
+        el("span", { class: "section-count", text: `${related.length} non-flagged` }),
+      ]),
+    ]);
+    if (!related.length) {
+      relatedSection.appendChild(
+        el("p", { class: "field-hint", text: "No additional same-topic citation suggestions were returned." })
+      );
+    } else {
+      const list = el("div", { class: "match-list" });
+      for (const r of related) {
+        list.appendChild(buildMatchCard(r, "related"));
+      }
+      relatedSection.appendChild(list);
+    }
+    container.appendChild(relatedSection);
+
+    setDeskState("plag", "results");
+  }
+
+  async function runPlagSubmit(e) {
+    if (e) e.preventDefault();
+    if (!selectedFile) {
+      showError("plag", "Select a manuscript file", "Choose a .pdf, .docx, or .txt file before running the check.");
+      return;
+    }
+
+    plagSubmit.disabled = true;
+    setDeskState("plag", "loading");
+    const stopStepper = startStageStepper("plag-stages", "plag-stage", [
+      "Extracting clean paragraphs and stripping references…",
+      "Searching OpenAlex and arXiv for candidate abstracts…",
+      "Checking exact and patchwork overlap via MinHash LSH…",
+      "Scoring semantic similarity with Gemini embeddings…",
+      "Reviewing candidates against full source abstracts…",
+    ]);
+
+    try {
+      const formData = new FormData();
+      formData.append("file", selectedFile);
+      const resp = await fetch("/check-plagiarism", {
+        method: "POST",
+        body: formData,
+      });
+      if (!resp.ok) {
+        const detail = await extractErrorDetail(resp);
+        throw new Error(detail);
+      }
+      const data = await resp.json();
+      renderPlagResults(data, selectedFile.name);
+    } catch (err) {
+      showError(
+        "plag",
+        "Could not check the manuscript",
+        `${err.message}\n\nMake sure the file is a valid .pdf, .docx, or .txt draft and retry if a Gemini quota window is active.`
+      );
+    } finally {
+      stopStepper();
+      plagSubmit.disabled = !selectedFile;
+    }
+  }
+
+  $("#plag-form").addEventListener("submit", runPlagSubmit);
+  $("#plag-retry").addEventListener("click", () => runPlagSubmit());
+
+  // Initialize
+  checkHealth();
+})();
