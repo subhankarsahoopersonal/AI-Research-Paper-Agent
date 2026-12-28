@@ -1354,6 +1354,14 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
   color: var(--ink-navy);
 }
 
+.overlap-highlight {
+  background: var(--signal-crimson-soft);
+  color: var(--ink-navy);
+  border-bottom: 1.5px solid var(--signal-crimson);
+  border-radius: 2px;
+  padding: 0 2px;
+}
+
 .match-footer {
   padding: 13px 20px;
   background: var(--surface-tint);
@@ -1599,7 +1607,8 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
   .gap-entry,
   .match-entry,
   .gap-rq,
-  .all-clear-note {
+  .all-clear-note,
+  .overlap-highlight {
     print-color-adjust: exact;
     -webkit-print-color-adjust: exact;
   }

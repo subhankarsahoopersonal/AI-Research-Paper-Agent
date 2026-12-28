@@ -759,6 +759,92 @@
   });
   $("#file-clear-btn").addEventListener("click", () => setSelectedFile(null));
 
+  function tokenizeWithSpans(text) {
+    const tokens = [];
+    const re = /[\p{L}\p{N}]+/gu;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      tokens.push({
+        norm: m[0].toLowerCase(),
+        start: m.index,
+        end: m.index + m[0].length,
+      });
+    }
+    return tokens;
+  }
+
+  function renderHighlightedExcerpt(text, otherText, shingleSize = 4) {
+    const p = el("p", { class: "compare-excerpt" });
+    if (!text) return p;
+    if (!otherText) {
+      p.textContent = text;
+      return p;
+    }
+
+    const tokens = tokenizeWithSpans(text);
+    const otherTokens = tokenizeWithSpans(otherText);
+    if (tokens.length < shingleSize || otherTokens.length < shingleSize) {
+      p.textContent = text;
+      return p;
+    }
+
+    const otherShingles = new Set();
+    for (let i = 0; i <= otherTokens.length - shingleSize; i += 1) {
+      const phrase = otherTokens
+        .slice(i, i + shingleSize)
+        .map((t) => t.norm)
+        .join(" ");
+      otherShingles.add(phrase);
+    }
+
+    const matched = new Array(tokens.length).fill(false);
+    for (let i = 0; i <= tokens.length - shingleSize; i += 1) {
+      const phrase = tokens
+        .slice(i, i + shingleSize)
+        .map((t) => t.norm)
+        .join(" ");
+      if (otherShingles.has(phrase)) {
+        for (let j = i; j < i + shingleSize; j += 1) {
+          matched[j] = true;
+        }
+      }
+    }
+
+    const ranges = [];
+    let idx = 0;
+    while (idx < tokens.length) {
+      if (!matched[idx]) {
+        idx += 1;
+        continue;
+      }
+      const startChar = tokens[idx].start;
+      while (idx + 1 < tokens.length && matched[idx + 1]) {
+        idx += 1;
+      }
+      const endChar = tokens[idx].end;
+      ranges.push([startChar, endChar]);
+      idx += 1;
+    }
+
+    if (!ranges.length) {
+      p.textContent = text;
+      return p;
+    }
+
+    let cursor = 0;
+    for (const [start, end] of ranges) {
+      if (start > cursor) {
+        p.appendChild(document.createTextNode(text.slice(cursor, start)));
+      }
+      p.appendChild(el("mark", { class: "overlap-highlight", text: text.slice(start, end) }));
+      cursor = end;
+    }
+    if (cursor < text.length) {
+      p.appendChild(document.createTextNode(text.slice(cursor)));
+    }
+    return p;
+  }
+
   function buildMatchCard(item, variant, staggerIdx = 0) {
     const isExact = variant === "exact";
     const isPara = variant === "para";
@@ -771,6 +857,9 @@
       : "Related citation";
     const simPct = typeof item.similarity === "number" ? `${intFmt.format(Math.round(item.similarity * 100))}% match` : "";
 
+    const draftText = item.draft_excerpt || "";
+    const matchedText = item.matched_excerpt || "";
+
     return el("article", { class: `match-entry ${typeClass}`, style: `--stagger:${Math.min(staggerIdx, 5)}` }, [
       el("div", { class: "match-head" }, [
         el("div", { class: "match-head-left" }, [
@@ -782,11 +871,15 @@
       el("div", { class: "compare-grid" }, [
         el("div", { class: "compare-col" }, [
           el("p", { class: "compare-label", text: "Your draft" }),
-          el("p", { class: "compare-excerpt", text: item.draft_excerpt || "" }),
+          isExact
+            ? renderHighlightedExcerpt(draftText, matchedText)
+            : el("p", { class: "compare-excerpt", text: draftText }),
         ]),
         el("div", { class: "compare-col" }, [
           el("p", { class: "compare-label", text: "Matched source excerpt" }),
-          el("p", { class: "compare-excerpt", text: item.matched_excerpt || "" }),
+          isExact
+            ? renderHighlightedExcerpt(matchedText, draftText)
+            : el("p", { class: "compare-excerpt", text: matchedText }),
         ]),
       ]),
       el("div", { class: "match-footer" }, [
