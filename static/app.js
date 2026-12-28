@@ -54,19 +54,60 @@
     const toast = $("#toast");
     toast.textContent = message;
     toast.hidden = false;
+    requestAnimationFrame(() => toast.classList.add("is-visible"));
     clearTimeout(showToast._timer);
+    clearTimeout(showToast._hideTimer);
     showToast._timer = setTimeout(() => {
-      toast.hidden = true;
-    }, 2600);
+      toast.classList.remove("is-visible");
+      showToast._hideTimer = setTimeout(() => {
+        toast.hidden = true;
+      }, 260);
+    }, 2400);
   }
 
-  async function copyText(text, okMsg) {
+  async function copyText(text, okMsg, triggerBtn = null) {
     try {
       await navigator.clipboard.writeText(text);
       showToast(okMsg);
+      if (triggerBtn) {
+        const original = triggerBtn.dataset.origLabel || triggerBtn.textContent;
+        triggerBtn.dataset.origLabel = original;
+        triggerBtn.dataset.copied = "true";
+        triggerBtn.textContent = "Copied";
+        clearTimeout(triggerBtn._copyTimer);
+        triggerBtn._copyTimer = setTimeout(() => {
+          delete triggerBtn.dataset.copied;
+          triggerBtn.textContent = original;
+        }, 1600);
+      }
     } catch {
       showToast("Copy failed — select text manually.");
     }
+  }
+
+  let tocObserver = null;
+  function observeToc(tocId, sectionIds) {
+    if (tocObserver) tocObserver.disconnect();
+    const links = $$(`#${tocId} a`);
+    if (!links.length) return;
+    const setActive = (id) => {
+      links.forEach((a) => a.classList.toggle("is-current", a.getAttribute("href") === `#${id}`));
+    };
+    setActive(sectionIds[0]);
+    if (typeof IntersectionObserver !== "function") return;
+    tocObserver = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((en) => en.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        if (visible[0]?.target?.id) setActive(visible[0].target.id);
+      },
+      { rootMargin: "-90px 0px -65% 0px", threshold: 0 }
+    );
+    sectionIds.forEach((id) => {
+      const node = document.getElementById(id);
+      if (node) tocObserver.observe(node);
+    });
   }
 
   function startStageStepper(listId, stageTextId, messages, intervalMs = 2800) {
@@ -112,23 +153,47 @@
   const panelPlag = $("#panel-plagiarism");
 
   const tabs = [tabGaps, tabPlag];
+  const tabIndicator = $(".tab-indicator");
 
-  function switchTab(mode, focusTab = false) {
+  function positionTabIndicator(activeTab) {
+    if (!tabIndicator || !activeTab) return;
+    const w = activeTab.offsetWidth;
+    const x = activeTab.offsetLeft;
+    tabIndicator.style.width = `${w}px`;
+    tabIndicator.style.transform = `translateX(${x}px)`;
+  }
+
+  function triggerPanelEnter(panel) {
+    panel.classList.remove("is-entering");
+    void panel.offsetWidth; // restart CSS entrance on deliberate tab switch
+    panel.classList.add("is-entering");
+  }
+
+  function switchTab(mode, focusTab = false, animate = true) {
     const isGaps = mode === "gaps";
+    const activeTab = isGaps ? tabGaps : tabPlag;
+    const activePanel = isGaps ? panelGaps : panelPlag;
     tabGaps.setAttribute("aria-selected", String(isGaps));
     tabGaps.tabIndex = isGaps ? 0 : -1;
     tabPlag.setAttribute("aria-selected", String(!isGaps));
     tabPlag.tabIndex = isGaps ? -1 : 0;
     panelGaps.hidden = !isGaps;
     panelPlag.hidden = isGaps;
+    positionTabIndicator(activeTab);
+    if (animate) triggerPanelEnter(activePanel);
     const targetHash = isGaps ? "#gaps" : "#originality";
     if (window.location.hash !== targetHash) {
       history.replaceState(null, "", targetHash);
     }
     if (focusTab) {
-      (isGaps ? tabGaps : tabPlag).focus();
+      activeTab.focus();
     }
   }
+
+  window.addEventListener("resize", () => {
+    const current = tabGaps.getAttribute("aria-selected") === "true" ? tabGaps : tabPlag;
+    positionTabIndicator(current);
+  });
 
   tabGaps.addEventListener("click", () => switchTab("gaps"));
   tabPlag.addEventListener("click", () => switchTab("plagiarism"));
@@ -151,7 +216,15 @@
     switchTab(window.location.hash === "#originality" ? "plagiarism" : "gaps");
   });
 
-  switchTab(window.location.hash === "#originality" ? "plagiarism" : "gaps");
+  switchTab(window.location.hash === "#originality" ? "plagiarism" : "gaps", false, false);
+  requestAnimationFrame(() => {
+    positionTabIndicator(tabGaps.getAttribute("aria-selected") === "true" ? tabGaps : tabPlag);
+  });
+  if (document.fonts?.ready) {
+    document.fonts.ready.then(() => {
+      positionTabIndicator(tabGaps.getAttribute("aria-selected") === "true" ? tabGaps : tabPlag);
+    });
+  }
 
   // ---------- View State Helpers ----------
   function setDeskState(prefix, state) {
@@ -184,8 +257,13 @@
   // ==================== RESEARCH GAPS WORKFLOW ====================
   $$(".sample-chip").forEach((btn) => {
     btn.addEventListener("click", () => {
-      $("#gap-topic").value = btn.dataset.topic || "";
-      $("#gap-topic").focus();
+      const topicEl = $("#gap-topic");
+      topicEl.value = btn.dataset.topic || "";
+      clearInlineError("gap-topic-error");
+      topicEl.classList.remove("is-populated");
+      void topicEl.offsetWidth;
+      topicEl.classList.add("is-populated");
+      topicEl.focus();
     });
   });
 
@@ -241,13 +319,13 @@
             type: "button",
             class: "btn-secondary",
             text: "Copy markdown",
-            onclick: () => copyText(formatGapMarkdown(data), "Copied markdown report"),
+            onclick: (e) => copyText(formatGapMarkdown(data), "Copied markdown report", e.currentTarget),
           }),
           el("button", {
             type: "button",
             class: "btn-secondary",
             text: "Copy JSON",
-            onclick: () => copyText(JSON.stringify(data, null, 2), "Copied JSON response"),
+            onclick: (e) => copyText(JSON.stringify(data, null, 2), "Copied JSON response", e.currentTarget),
           }),
         ]),
       ]),
@@ -292,7 +370,8 @@
       );
     } else {
       const gapList = el("div", { class: "gap-list" });
-      for (const g of gaps) {
+      for (let i = 0; i < gaps.length; i += 1) {
+        const g = gaps[i];
         const typeLabel = g.gap_type || "Research gap";
         const badgeClass = /contradict/i.test(typeLabel)
           ? "badge badge-amber"
@@ -302,7 +381,7 @@
 
         const evidence = Array.isArray(g.evidence_dois) ? g.evidence_dois : [];
         gapList.appendChild(
-          el("article", { class: "gap-entry" }, [
+          el("article", { class: "gap-entry", style: `--stagger:${Math.min(i, 5)}` }, [
             el("div", { class: "gap-entry-head" }, [
               el("h3", { class: "gap-title", text: g.gap_title || "Untitled gap" }),
               el("span", { class: badgeClass, text: typeLabel }),
@@ -442,6 +521,10 @@
     }
 
     setDeskState("gaps", "results");
+    const gapSectionIds = ["gaps-summary", "gaps-findings"];
+    if (matrix.length) gapSectionIds.push("gaps-matrix");
+    if (sources.length) gapSectionIds.push("gaps-sources");
+    observeToc("gaps-toc", gapSectionIds);
   }
 
   function clearInlineError(id) {
@@ -587,7 +670,7 @@
   });
   $("#file-clear-btn").addEventListener("click", () => setSelectedFile(null));
 
-  function buildMatchCard(item, variant) {
+  function buildMatchCard(item, variant, staggerIdx = 0) {
     const isExact = variant === "exact";
     const isPara = variant === "para";
     const typeClass = isExact ? "type-exact" : isPara ? "type-para" : "type-related";
@@ -599,7 +682,7 @@
       : "Related citation";
     const simPct = typeof item.similarity === "number" ? `${intFmt.format(Math.round(item.similarity * 100))}% match` : "";
 
-    return el("article", { class: `match-entry ${typeClass}` }, [
+    return el("article", { class: `match-entry ${typeClass}`, style: `--stagger:${Math.min(staggerIdx, 5)}` }, [
       el("div", { class: "match-head" }, [
         el("div", { class: "match-head-left" }, [
           el("span", { class: "match-chunk-label", text: `Passage ${(item.chunk_index ?? 0) + 1}` }),
@@ -668,7 +751,7 @@
               type: "button",
               class: "btn-secondary",
               text: "Copy JSON",
-              onclick: () => copyText(JSON.stringify(data, null, 2), "Copied JSON response"),
+              onclick: (e) => copyText(JSON.stringify(data, null, 2), "Copied JSON response", e.currentTarget),
             }),
           ]),
         ]),
@@ -739,10 +822,10 @@
       );
     } else {
       const list = el("div", { class: "match-list" });
-      for (const m of matches) {
+      matches.forEach((m, idx) => {
         const variant = m.match_type === "exact_or_patchwork" ? "exact" : "para";
-        list.appendChild(buildMatchCard(m, variant));
-      }
+        list.appendChild(buildMatchCard(m, variant, idx));
+      });
       matchSection.appendChild(list);
     }
     container.appendChild(matchSection);
@@ -760,14 +843,15 @@
       );
     } else {
       const list = el("div", { class: "match-list" });
-      for (const r of related) {
-        list.appendChild(buildMatchCard(r, "related"));
-      }
+      related.forEach((r, idx) => {
+        list.appendChild(buildMatchCard(r, "related", idx));
+      });
       relatedSection.appendChild(list);
     }
     container.appendChild(relatedSection);
 
     setDeskState("plag", "results");
+    observeToc("plag-toc", ["plag-summary", "plag-matches", "plag-related"]);
   }
 
   async function runPlagSubmit(e) {
