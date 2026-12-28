@@ -332,6 +332,51 @@
     return lines.join("\n");
   }
 
+  function formatPlagMarkdown(data, filename) {
+    const lines = [`# Originality Report: ${filename || "Manuscript"}`, ""];
+    lines.push(`Flagged overlap: ${pctFmt.format(data.flagged_percentage ?? 0)}%`);
+    lines.push(`Passages analyzed: ${data.draft_chunks_analyzed ?? 0}`);
+    lines.push(`Reference papers checked: ${data.reference_papers_checked ?? 0}`);
+    if (data.queries_used?.length) {
+      lines.push(`Queries used: ${data.queries_used.join("; ")}`);
+    }
+    const matches = data.matches || [];
+    lines.push("", "## Flagged passages", "");
+    if (!matches.length) {
+      lines.push("No verbatim or paraphrased copying was flagged.");
+    } else {
+      matches.forEach((m) => {
+        const label = m.match_type === "exact_or_patchwork" ? "Exact or patchwork" : "Paraphrase";
+        const sim = typeof m.similarity === "number" ? `${Math.round(m.similarity * 100)}%` : "";
+        lines.push(`### Passage ${(m.chunk_index ?? 0) + 1} — ${label} (${sim})`);
+        lines.push(`- **Draft:** ${m.draft_excerpt || ""}`);
+        lines.push(`- **Matched source:** ${m.matched_source || "Unknown"} (${m.matched_doi || ""})`);
+        lines.push(`- **Source excerpt:** ${m.matched_excerpt || ""}`);
+        if (m.reason) lines.push(`- **Reviewer note:** ${m.reason}`);
+        lines.push("");
+      });
+    }
+    const related = data.related_citations || [];
+    if (related.length) {
+      lines.push("## Related citations to consider", "");
+      related.forEach((r) => {
+        lines.push(`- **Passage ${(r.chunk_index ?? 0) + 1}** — ${r.matched_source || "Unknown"} (${r.matched_doi || ""}): ${r.reason || ""}`);
+      });
+    }
+    return lines.join("\n");
+  }
+
+  function makePrintColophon(kindLabel) {
+    const dateStr = new Intl.DateTimeFormat(undefined, {
+      dateStyle: "medium",
+      timeStyle: "short",
+    }).format(new Date());
+    return el("div", {
+      class: "print-colophon",
+      text: `Folio · ${kindLabel} · Generated ${dateStr}`,
+    });
+  }
+
   function renderGapResults(data) {
     const container = $("#gaps-results");
     container.innerHTML = "";
@@ -346,11 +391,19 @@
     const matrix = Array.isArray(report.comparison_matrix) ? report.comparison_matrix : [];
     const sources = Array.isArray(data.sources) ? data.sources : [];
 
+    container.appendChild(makePrintColophon("Research Gap Literature Review"));
+
     // Header summary
     const header = el("article", { id: "gaps-summary", class: "report-header" }, [
       el("div", { class: "report-header-top" }, [
         el("h2", { class: "report-title", text: data.topic }),
         el("div", { class: "report-actions" }, [
+          el("button", {
+            type: "button",
+            class: "btn-secondary",
+            text: "Print / Save PDF",
+            onclick: () => window.print(),
+          }),
           el("button", {
             type: "button",
             class: "btn-secondary",
@@ -778,11 +831,25 @@
     const pctRelated = totalChunks ? (relatedCount / totalChunks) * 100 : 0;
     const pctClear = Math.max(0, 100 - pctExact - pctPara - pctRelated);
 
+    container.appendChild(makePrintColophon("Manuscript Originality Report"));
+
     container.appendChild(
       el("article", { id: "plag-summary", class: "report-header" }, [
         el("div", { class: "report-header-top" }, [
           el("h2", { class: "report-title", text: filename || "Manuscript report" }),
           el("div", { class: "report-actions" }, [
+            el("button", {
+              type: "button",
+              class: "btn-secondary",
+              text: "Print / Save PDF",
+              onclick: () => window.print(),
+            }),
+            el("button", {
+              type: "button",
+              class: "btn-secondary",
+              text: "Copy markdown",
+              onclick: (e) => copyText(formatPlagMarkdown(data, filename), "Copied markdown report", e.currentTarget),
+            }),
             el("button", {
               type: "button",
               class: "btn-secondary",

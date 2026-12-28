@@ -1494,11 +1494,131 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
   }
 }
 
+.print-colophon {
+  display: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+@media print {
+  @page {
+    size: auto;
+    margin: 16mm 14mm;
+  }
+
+  html,
+  html[data-theme="dark"] {
+    color-scheme: light;
+    --paper-white: #FFFFFF;
+    --surface-pure: #FFFFFF;
+    --surface-tint: #F3F5F8;
+    --surface-alt: #FAFBFD;
+    --ink-navy: #111827;
+    --ink-slate: #374151;
+    --ink-muted: #4B5563;
+    --academic-teal: #0E6B6E;
+    --academic-teal-soft: #EBF5F5;
+    --teal-border: #C6DFDF;
+    --signal-crimson: #B42318;
+    --signal-crimson-soft: #FEF3F2;
+    --signal-amber: #A15C07;
+    --signal-amber-soft: #FEF7EC;
+    --rule-frost: #D1D9E4;
+    --rule-strong: #9CA3AF;
+    --prop-clear: #CBD5E1;
+  }
+
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  body {
+    background: #FFFFFF;
+    color: #111827;
+    font-size: 10.5pt;
+    line-height: 1.48;
+  }
+
+  .skip-link,
+  .topbar,
+  .control-rail,
+  .report-actions,
+  .toast {
+    display: none !important;
+  }
+
+  .workspace {
+    max-width: none;
+    padding: 0;
+    margin: 0;
+  }
+
+  .workbench {
+    display: block;
+  }
+
+  .reading-desk {
+    max-width: none;
+  }
+
+  .print-colophon {
+    display: block;
+    font-size: 8.5pt;
+    color: var(--ink-muted);
+    border-bottom: 1px solid var(--rule-frost);
+    padding-bottom: 8px;
+    margin-bottom: 16px;
+  }
+
+  .report-header,
+  .gap-entry,
+  .match-entry,
+  .source-item,
+  .matrix-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .section-heading {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .proportion-bar,
+  .prop-seg,
+  .swatch,
+  .badge,
+  .gap-entry,
+  .match-entry,
+  .gap-rq,
+  .all-clear-note {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  .table-wrap {
+    overflow: visible;
+  }
+
+  .matrix-table {
+    min-width: 0;
+    font-size: 9.2pt;
+  }
+
+  .compare-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  a {
+    color: var(--academic-teal);
+    text-decoration: none;
   }
 }

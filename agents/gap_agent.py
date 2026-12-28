@@ -159,9 +159,19 @@ async def run_gap_finder(topic: str, year_from: int = 2022, max_papers: int = 12
     {json.dumps(selected, indent=2)}
     """
     raw_synth = await asyncio.to_thread(generate_json, synth_prompt, REASON_MODEL)
-    raw_report = json.loads(raw_synth)
-    if not isinstance(raw_report, dict):
-        raise ValueError("Gap synthesizer returned unexpected non-object JSON.")
+    parsed_report = json.loads(raw_synth)
+    if isinstance(parsed_report, dict):
+        raw_report = parsed_report
+    elif isinstance(parsed_report, list) and parsed_report and isinstance(parsed_report[0], dict):
+        first = parsed_report[0]
+        if "research_gaps" in first or "comparison_matrix" in first:
+            raw_report = first
+        else:
+            raw_report = {"comparison_matrix": [], "research_gaps": parsed_report}
+    else:
+        raise ValueError(
+            f"Gap synthesizer returned unexpected JSON type ({type(parsed_report).__name__})."
+        )
 
     # 5. DETERMINISTIC VERIFIER: Strip any hallucinated DOI before returning
     dropped_citations = 0
