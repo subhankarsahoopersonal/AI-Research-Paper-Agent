@@ -7,7 +7,7 @@ import logging
 import numpy as np
 
 from agents.llm import FAST_MODEL, REASON_MODEL, embed_texts, generate_json
-from tools.papers import fetch_pdf_limitations, search_arxiv, search_openalex
+from tools.papers import canonical_paper_key, fetch_pdf_limitations, search_arxiv, search_openalex
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +92,7 @@ async def run_gap_finder(topic: str, year_from: int = 2022, max_papers: int = 12
             for p in batch:
                 if p.get("year") and p["year"] < year_from:
                     continue
-                key = (p.get("doi") or p.get("title") or "").lower().strip()
+                key = canonical_paper_key(p.get("doi"), p.get("title"))
                 if key and key not in seen_keys and p.get("abstract"):
                     seen_keys.add(key)
                     papers.append(p)

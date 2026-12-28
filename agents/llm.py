@@ -4,6 +4,7 @@ import logging
 import os
 from pathlib import Path
 import random
+import re
 import time
 
 from dotenv import load_dotenv
@@ -105,13 +106,36 @@ def generate_json(prompt: str, model: str = FAST_MODEL, retries_per_model: int =
     raise RuntimeError(f"All fallback models failed. Last error: {last_error}")
 
 
-def embed_texts(texts: list[str], batch_size: int = 40, max_retries: int = 4) -> list[list[float]]:
+def _extract_retry_delay(exc: Exception) -> float | None:
+    """Extracts server-requested retry seconds from Gemini 429 error messages."""
+    text = str(exc)
+    match = re.search(r"retry\s+in\s+(\d+(?:\.\d+)?)\s*s", text, re.IGNORECASE)
+    if match:
+        return float(match.group(1))
+    match = re.search(r"retryDelay['\"]?\s*[:=]\s*['\"]?(\d+(?:\.\d+)?)s", text, re.IGNORECASE)
+    if match:
+        return float(match.group(1))
+    return None
+
+
+def _is_daily_quota_error(exc: Exception) -> bool:
+    err = str(exc).lower()
+    return any(tok in err for tok in ("perday", "per_day", "daily"))
+
+
+def embed_texts(
+    texts: list[str],
+    batch_size: int = 85,
+    max_retries: int = 3,
+    task_type: str | None = None,
+) -> list[list[float]]:
     """Generates 768-dim embeddings in batches using gemini-embedding-001."""
     if not texts:
         return []
     client = _get_client()
     attempts = max(1, max_retries)
     step = max(1, batch_size)
+    config = types.EmbedContentConfig(output_dimensionality=768, task_type=task_type)
     vectors: list[list[float]] = []
 
     for i in range(0, len(texts), step):
@@ -121,23 +145,25 @@ def embed_texts(texts: list[str], batch_size: int = 40, max_retries: int = 4) ->
                 resp = client.models.embed_content(
                     model=EMBED_MODEL,
                     contents=batch,
-                    config=types.EmbedContentConfig(output_dimensionality=768),
+                    config=config,
                 )
-                embeddings = resp.embeddings or []
-                if len(embeddings) != len(batch):
-                    raise RuntimeError(
-                        f"Expected {len(batch)} embeddings from {EMBED_MODEL}, got {len(embeddings)}."
-                    )
-                for emb in embeddings:
-                    if emb.values is None:
-                        raise RuntimeError(f"{EMBED_MODEL} returned a null embedding vector.")
-                    vectors.append(list(emb.values))
+                embs = resp.embeddings or []
+                if len(embs) != len(batch) or any(e.values is None for e in embs):
+                    raise ValueError("Embedding response length mismatch or null vector.")
+                vectors.extend([list(e.values) for e in embs])
                 break
             except Exception as e:
+                if _is_daily_quota_error(e):
+                    raise  # Don't sleep on daily exhaustion
                 if _is_transient_error(e) and attempt < attempts - 1:
-                    sleep_sec = (2 ** attempt) * 3 + random.uniform(0.5, 1.5)
+                    hint = _extract_retry_delay(e)
+                    sleep_sec = (
+                        min(hint + 1.5, 65.0)
+                        if hint is not None
+                        else (2 ** attempt) * 4 + random.uniform(0.5, 1.5)
+                    )
                     logger.warning(
-                        "Gemini embedding transient error (%s); retrying in %.1fs",
+                        "Embedding transient error (%s). Waiting %.1fs before retry...",
                         e,
                         sleep_sec,
                     )

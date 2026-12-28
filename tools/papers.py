@@ -24,6 +24,15 @@ def _normalize_doi(raw: str | None) -> str | None:
     return f"https://doi.org/{cleaned}"
 
 
+def canonical_paper_key(doi: str | None, title: str | None) -> str:
+    """Returns a canonical dedupe key, unifying arXiv URLs and 10.48550/arXiv DOIs."""
+    raw = (doi or "").lower()
+    m = re.search(r"arxiv(?:\.org/(?:abs|pdf)/|[./:])(\d{4}\.\d{4,5})", raw)
+    if m:
+        return f"arxiv:{m.group(1)}"
+    return (doi or title or "").strip().lower()
+
+
 def reconstruct_abstract(inverted_index: dict | None) -> str:
     if not inverted_index or not isinstance(inverted_index, dict):
         return ""
@@ -185,4 +194,7 @@ def extract_uploaded_draft(filename: str, file_bytes: bytes) -> str:
     else:
         raise ValueError("Unsupported file format. Please upload .pdf, .docx, or .txt.")
 
-    return strip_references(re.sub(r"\s+\n", "\n", text))
+    normalized = text.replace("\r\n", "\n")
+    normalized = re.sub(r"[ \t]+\n", "\n", normalized)
+    normalized = re.sub(r"\n{3,}", "\n\n", normalized)
+    return strip_references(normalized)

@@ -9,22 +9,35 @@ import numpy as np
 from datasketch import MinHash, MinHashLSH
 
 from agents.llm import FAST_MODEL, embed_texts, generate_json
-from tools.papers import search_arxiv, search_openalex
+from tools.papers import canonical_paper_key, search_arxiv, search_openalex
 
 logger = logging.getLogger(__name__)
 
+MAX_EMBED_ITEMS = 85  # Leaves headroom under Gemini Free Tier's 100 items/min cap
+
 
 def split_into_chunks(text: str, sentences_per_chunk: int = 3) -> list[str]:
-    normalized = " ".join((text or "").split())
-    if not normalized:
+    if not text:
         return []
-    sentences_per_chunk = max(1, sentences_per_chunk)
-    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", normalized) if len(s.strip().split()) >= 8]
-    chunks = []
-    for i in range(0, len(sentences), max(1, sentences_per_chunk - 1)):
-        chunk = " ".join(sentences[i : i + sentences_per_chunk])
-        if len(chunk.split()) >= 15:
-            chunks.append(chunk)
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n+", text) if p.strip()]
+    chunks: list[str] = []
+
+    for para in paragraphs:
+        normalized = re.sub(r"\s+", " ", para)
+        sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", normalized) if len(s.strip().split()) >= 6]
+        if not sentences:
+            continue
+        if len(sentences) <= sentences_per_chunk:
+            if len(normalized.split()) >= 15:
+                chunks.append(normalized)
+            continue
+        step = max(1, sentences_per_chunk - 1)
+        for i in range(0, len(sentences), step):
+            chunk = " ".join(sentences[i : i + sentences_per_chunk])
+            if len(chunk.split()) >= 15:
+                chunks.append(chunk)
+            if i + sentences_per_chunk >= len(sentences):
+                break
     return chunks
 
 
@@ -71,10 +84,73 @@ def _sample_ref_chunks_round_robin(ref_chunks: list[dict], max_chunks: int = 120
     return sampled
 
 
+async def _verify_semantic_candidates(candidates: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Uses one batched FAST_MODEL call to separate real paraphrases from same-topic original writing."""
+    if not candidates:
+        return [], []
+
+    payload = [
+        {
+            "id": idx,
+            "draft_excerpt": c["draft_excerpt"],
+            "source_title": c["matched_source"],
+            "source_abstract": c.get("full_abstract", c["matched_excerpt"]),
+        }
+        for idx, c in enumerate(candidates)
+    ]
+
+    judge_prompt = f"""
+    You are an academic integrity reviewer distinguishing paraphrase plagiarism from independent writing on the same topic.
+    For each pair below, classify as:
+    - "paraphrase_plagiarism": The draft rewords the same core claims, argument structure, or specific findings from the source without contributing substantially distinct technical details.
+    - "same_topic_original": Both discuss the same research domain/topic, but the draft proposes distinct technical details, architecture, or claims not present in the source excerpt.
+
+    Return strict JSON:
+    {{
+      "verdicts": [
+        {{
+          "id": 0,
+          "verdict": "paraphrase_plagiarism | same_topic_original",
+          "reason": "1-sentence explanation comparing specific claims"
+        }}
+      ]
+    }}
+
+    PAIRS:
+    {json.dumps(payload, indent=2)}
+    """
+
+    try:
+        result = json.loads(await asyncio.to_thread(generate_json, judge_prompt, FAST_MODEL))
+        raw_verdicts = result.get("verdicts", []) if isinstance(result, dict) else []
+        verdict_map = {
+            v["id"]: v for v in raw_verdicts if isinstance(v, dict) and "id" in v
+        }
+    except Exception as exc:
+        logger.warning("Semantic judge failed (%s); keeping raw embedding matches.", exc)
+        return [{k: v for k, v in c.items() if k != "full_abstract"} for c in candidates], []
+
+    confirmed_plagiarism: list[dict] = []
+    related_citations: list[dict] = []
+
+    for idx, cand in enumerate(candidates):
+        verdict_info = verdict_map.get(idx, {})
+        verdict = verdict_info.get("verdict", "paraphrase_plagiarism")
+        enriched = {k: v for k, v in cand.items() if k != "full_abstract"}
+        enriched["reason"] = verdict_info.get("reason", "")
+        if verdict == "paraphrase_plagiarism":
+            confirmed_plagiarism.append(enriched)
+        else:
+            enriched["match_type"] = "related_citation_suggestion"
+            related_citations.append(enriched)
+
+    return confirmed_plagiarism, related_citations
+
+
 async def run_plagiarism_check(
     draft_text: str,
     lexical_threshold: float = 0.40,
-    semantic_threshold: float = 0.85,
+    semantic_threshold: float = 0.80,
 ) -> dict:
     if not (0.0 < lexical_threshold <= 1.0):
         raise ValueError("lexical_threshold must be in (0.0, 1.0].")
@@ -120,12 +196,17 @@ async def run_plagiarism_check(
                 logger.warning("%s search failed for query %r: %s", source_name, q, batch)
                 continue
             for p in batch:
-                key = (p.get("doi") or p.get("title") or "").strip().lower()
+                key = canonical_paper_key(p.get("doi"), p.get("title"))
                 if not key or key in seen_keys or not p.get("abstract"):
                     continue
                 seen_keys.add(key)
-                for ch in split_into_chunks(p["abstract"], sentences_per_chunk=2):
-                    ref_chunks.append({"doi": p.get("doi"), "title": p.get("title") or "Untitled", "text": ch})
+                for ch in split_into_chunks(p["abstract"], sentences_per_chunk=3):
+                    ref_chunks.append({
+                        "doi": p.get("doi"),
+                        "title": p.get("title") or "Untitled",
+                        "text": ch,
+                        "full_abstract": p["abstract"],
+                    })
 
     if not ref_chunks:
         return {
@@ -134,6 +215,7 @@ async def run_plagiarism_check(
             "reference_papers_checked": len(seen_keys),
             "flagged_percentage": 0.0,
             "matches": [],
+            "related_citations": [],
             "note": "No matching open-access papers found.",
         }
 
@@ -174,27 +256,35 @@ async def run_plagiarism_check(
                 "matched_excerpt": best_ref["text"],
             })
 
-    # 4. TIER 2: Semantic Paraphrase Detection via Gemini Embeddings
-    remaining_indices = [i for i in range(len(draft_chunks)) if i not in flagged_indices]
-    sampled_refs = _sample_ref_chunks_round_robin(ref_chunks, max_chunks=120)
-    if remaining_indices and sampled_refs:
-        draft_vec_list, ref_vec_list = await asyncio.gather(
-            asyncio.to_thread(embed_texts, [draft_chunks[i] for i in remaining_indices]),
-            asyncio.to_thread(embed_texts, [r["text"] for r in sampled_refs]),
-        )
-        draft_vecs = np.array(draft_vec_list, dtype=float)
-        ref_vecs = np.array(ref_vec_list, dtype=float)
+    # 4. TIER 2: Semantic Paraphrase Detection (candidate filter)
+    remaining_indices = [i for i in range(len(draft_chunks)) if i not in flagged_indices][:30]
+    semantic_candidates: list[dict] = []
+    if remaining_indices and ref_chunks:
+        ref_budget = max(10, MAX_EMBED_ITEMS - len(remaining_indices))
+        sampled_refs = _sample_ref_chunks_round_robin(ref_chunks, max_chunks=ref_budget)
 
-        if draft_vecs.ndim == 2 and ref_vecs.ndim == 2 and draft_vecs.size > 0 and ref_vecs.size > 0:
+        draft_texts = [draft_chunks[i] for i in remaining_indices]
+        ref_texts = [r["text"] for r in sampled_refs]
+
+        all_vecs = np.array(
+            await asyncio.to_thread(
+                embed_texts,
+                draft_texts + ref_texts,
+                task_type="SEMANTIC_SIMILARITY",
+            ),
+            dtype=np.float32,
+        )
+        if all_vecs.ndim == 2 and all_vecs.shape[0] == len(draft_texts) + len(ref_texts):
+            draft_vecs = all_vecs[: len(draft_texts)]
+            ref_vecs = all_vecs[len(draft_texts) :]
             sim_matrix = cosine_sim_matrix(draft_vecs, ref_vecs)
 
             for row_idx, chunk_idx in enumerate(remaining_indices):
                 best_col = int(np.argmax(sim_matrix[row_idx]))
                 best_sim = float(sim_matrix[row_idx, best_col])
+                ref = sampled_refs[best_col]
                 if best_sim >= semantic_threshold:
-                    flagged_indices.add(chunk_idx)
-                    ref = sampled_refs[best_col]
-                    matches.append({
+                    semantic_candidates.append({
                         "chunk_index": chunk_idx,
                         "match_type": "semantic_paraphrase",
                         "similarity": round(best_sim, 3),
@@ -202,9 +292,17 @@ async def run_plagiarism_check(
                         "matched_source": ref["title"],
                         "matched_doi": ref["doi"],
                         "matched_excerpt": ref["text"],
+                        "full_abstract": ref.get("full_abstract", ref["text"]),
                     })
 
+    # 5. TIER 2.5: Batched LLM judge separating true paraphrases from same-topic original work
+    confirmed_sem, related_citations = await _verify_semantic_candidates(semantic_candidates)
+    for item in confirmed_sem:
+        flagged_indices.add(item["chunk_index"])
+        matches.append(item)
+
     matches.sort(key=lambda x: x["chunk_index"])
+    related_citations.sort(key=lambda x: x["chunk_index"])
     flagged_ratio = round((len(flagged_indices) / len(draft_chunks)) * 100, 1)
 
     return {
@@ -213,4 +311,5 @@ async def run_plagiarism_check(
         "reference_papers_checked": len(seen_keys),
         "flagged_percentage": flagged_ratio,
         "matches": matches,
+        "related_citations": related_citations,
     }
