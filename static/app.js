@@ -270,6 +270,118 @@
   }
 
   // ---------- View State Helpers ----------
+  const HISTORY_KEYS = { gaps: "folio-history-gaps", plag: "folio-history-plag" };
+  const MAX_HISTORY = 5;
+  const activeHistoryId = { gaps: null, plag: null };
+
+  function loadHistory(kind) {
+    try {
+      const raw = localStorage.getItem(HISTORY_KEYS[kind]);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveHistoryList(kind, list) {
+    const trimmed = list.slice(0, MAX_HISTORY);
+    while (trimmed.length > 0) {
+      try {
+        localStorage.setItem(HISTORY_KEYS[kind], JSON.stringify(trimmed));
+        return trimmed;
+      } catch {
+        trimmed.pop();
+      }
+    }
+    return [];
+  }
+
+  function addHistoryEntry(kind, entry) {
+    const existing = loadHistory(kind).filter((item) => item.id !== entry.id);
+    const updated = saveHistoryList(kind, [entry, ...existing]);
+    activeHistoryId[kind] = entry.id;
+    renderHistory(kind, updated);
+  }
+
+  function formatShortTime(ts) {
+    try {
+      return new Intl.DateTimeFormat(undefined, {
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      }).format(new Date(ts));
+    } catch {
+      return "";
+    }
+  }
+
+  function clearDesk(prefix) {
+    activeHistoryId[prefix] = null;
+    $(`#${prefix}-results`).innerHTML = "";
+    setDeskState(prefix, "empty");
+    renderHistory(prefix);
+  }
+
+  function renderHistory(kind, listOverride = null) {
+    const block = $(`#${kind}-history`);
+    const listEl = $(`#${kind}-history-list`);
+    if (!block || !listEl) return;
+
+    const items = listOverride || loadHistory(kind);
+    listEl.innerHTML = "";
+    block.hidden = items.length === 0;
+
+    for (const item of items) {
+      const isCurrent = item.id === activeHistoryId[kind];
+      const timeLabel = item.savedAt ? formatShortTime(item.savedAt) : "";
+      const metaText = timeLabel ? `${item.subtitle} (${timeLabel})` : item.subtitle;
+
+      listEl.appendChild(
+        el("button", {
+          type: "button",
+          class: `history-item${isCurrent ? " is-active" : ""}`,
+          onclick: () => {
+            activeHistoryId[kind] = item.id;
+            if (kind === "gaps") {
+              if (item.params) {
+                $("#gap-topic").value = item.params.topic || "";
+                $("#gap-year").value = String(item.params.year_from ?? 2022);
+                $("#gap-max").value = String(item.params.max_papers ?? 10);
+              }
+              renderGapResults(item.data);
+            } else {
+              renderPlagResults(item.data, item.filename);
+            }
+            renderHistory(kind);
+          },
+        }, [
+          el("span", { class: "history-title", text: item.title }),
+          el("span", { class: "history-meta", text: metaText }),
+        ])
+      );
+    }
+  }
+
+  $("#gaps-history-clear").addEventListener("click", () => {
+    try {
+      localStorage.removeItem(HISTORY_KEYS.gaps);
+    } catch {}
+    activeHistoryId.gaps = null;
+    renderHistory("gaps", []);
+    showToast("Cleared recent gap searches");
+  });
+
+  $("#plag-history-clear").addEventListener("click", () => {
+    try {
+      localStorage.removeItem(HISTORY_KEYS.plag);
+    } catch {}
+    activeHistoryId.plag = null;
+    renderHistory("plag", []);
+    showToast("Cleared recent originality reports");
+  });
+
   function setDeskState(prefix, state) {
     const panel = prefix === "gaps" ? panelGaps : panelPlag;
     panel.classList.toggle("has-results", state === "results");
@@ -424,6 +536,12 @@
             class: "btn-secondary",
             text: "Copy JSON",
             onclick: (e) => copyText(JSON.stringify(data, null, 2), "Copied JSON response", e.currentTarget),
+          }),
+          el("button", {
+            type: "button",
+            class: "btn-secondary",
+            text: "Clear",
+            onclick: () => clearDesk("gaps"),
           }),
         ]),
       ]),
@@ -700,6 +818,17 @@
         throw new Error(detail);
       }
       const data = await resp.json();
+      if (!data.error) {
+        const gapCount = data.report?.research_gaps?.length ?? 0;
+        addHistoryEntry("gaps", {
+          id: `${topic.toLowerCase()}::${yearFrom}::${maxPapers}`,
+          title: topic,
+          subtitle: `${intFmt.format(gapCount)} ${gapCount === 1 ? "gap" : "gaps"}`,
+          savedAt: Date.now(),
+          params: { topic, year_from: yearFrom, max_papers: maxPapers },
+          data,
+        });
+      }
       renderGapResults(data);
     } catch (err) {
       showError(
@@ -958,6 +1087,12 @@
               text: "Copy JSON",
               onclick: (e) => copyText(JSON.stringify(data, null, 2), "Copied JSON response", e.currentTarget),
             }),
+            el("button", {
+              type: "button",
+              class: "btn-secondary",
+              text: "Clear",
+              onclick: () => clearDesk("plag"),
+            }),
           ]),
         ]),
         el("div", { class: "summary-stats" }, [
@@ -1091,6 +1226,18 @@
         throw new Error(detail);
       }
       const data = await resp.json();
+      if (!data.error) {
+        const pct = pctFmt.format(data.flagged_percentage ?? 0);
+        const chunks = intFmt.format(data.draft_chunks_analyzed ?? 0);
+        addHistoryEntry("plag", {
+          id: `${selectedFile.name}::${selectedFile.size}`,
+          title: selectedFile.name,
+          subtitle: `${pct}% overlap, ${chunks} passages`,
+          savedAt: Date.now(),
+          filename: selectedFile.name,
+          data,
+        });
+      }
       renderPlagResults(data, selectedFile.name);
     } catch (err) {
       showError(
@@ -1110,4 +1257,6 @@
 
   // Initialize
   checkHealth();
+  renderHistory("gaps");
+  renderHistory("plag");
 })();
