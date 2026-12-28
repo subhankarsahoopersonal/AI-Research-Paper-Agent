@@ -131,6 +131,42 @@
     return () => clearInterval(timer);
   }
 
+  // ---------- Theme Toggle ----------
+  const themeToggle = $("#theme-toggle");
+  const themeMeta = $('meta[name="theme-color"]');
+
+  function applyTheme(theme, persist = false) {
+    const isDark = theme === "dark";
+    if (isDark) {
+      document.documentElement.setAttribute("data-theme", "dark");
+    } else {
+      document.documentElement.removeAttribute("data-theme");
+    }
+    if (themeMeta) {
+      themeMeta.setAttribute("content", isDark ? "#0F172A" : "#F8FAFC");
+    }
+    if (themeToggle) {
+      themeToggle.setAttribute("aria-pressed", String(isDark));
+      themeToggle.setAttribute("aria-label", isDark ? "Switch to light mode" : "Switch to dark mode");
+    }
+    if (persist) {
+      try {
+        localStorage.setItem("folio-theme", theme);
+      } catch {
+        // Ignore storage errors in restricted contexts
+      }
+    }
+  }
+
+  if (themeToggle) {
+    const initialDark = document.documentElement.getAttribute("data-theme") === "dark";
+    applyTheme(initialDark ? "dark" : "light", false);
+    themeToggle.addEventListener("click", () => {
+      const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      applyTheme(next, true);
+    });
+  }
+
   // ---------- Health check ----------
   async function checkHealth() {
     const pill = $("#health-status");
