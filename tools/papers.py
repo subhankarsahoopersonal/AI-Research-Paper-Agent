@@ -1,0 +1,183 @@
+"""OpenAlex + arXiv search, PDF/DOCX extraction."""
+
+import asyncio
+import io
+import os
+import re
+
+import arxiv
+import fitz  # PyMuPDF
+import httpx
+from docx import Document
+
+MAX_PDF_BYTES = 20 * 1024 * 1024  # 20 MB cap for open-access PDF downloads
+
+
+def _normalize_doi(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    if cleaned.lower().startswith(("http://", "https://")):
+        return cleaned
+    return f"https://doi.org/{cleaned}"
+
+
+def reconstruct_abstract(inverted_index: dict | None) -> str:
+    if not inverted_index or not isinstance(inverted_index, dict):
+        return ""
+    pairs = [
+        (pos, word)
+        for word, positions in inverted_index.items()
+        if isinstance(positions, list)
+        for pos in positions
+        if isinstance(pos, int)
+    ]
+    pairs.sort(key=lambda x: x[0])
+    return " ".join(word for _, word in pairs)
+
+
+async def search_openalex(query: str, year_from: int = 2022, limit: int = 10) -> list[dict]:
+    if not query or not query.strip() or limit <= 0:
+        return []
+    url = "https://api.openalex.org/works"
+    params = {
+        "search.title_abstract_keywords": query.strip(),
+        "filter": f"from_publication_date:{year_from}-01-01,has_abstract:true",
+        "per_page": min(max(limit, 1), 100),
+        # Omit sort so OpenAlex uses default relevance_score:desc
+    }
+    api_key = os.getenv("OPENALEX_API_KEY")
+    if api_key:
+        params["api_key"] = api_key
+
+    headers = {"User-Agent": "ResearchGapAgent/0.1"}
+    async with httpx.AsyncClient(timeout=20.0, headers=headers) as client:
+        resp = await client.get(url, params=params)
+        resp.raise_for_status()
+        results = resp.json().get("results", [])
+
+    papers = []
+    for w in results:
+        oa = w.get("open_access") or {}
+        primary_loc = w.get("primary_location") or {}
+        pdf_url = primary_loc.get("pdf_url") or oa.get("oa_url")
+        papers.append({
+            "doi": _normalize_doi(w.get("doi")) or w.get("id"),
+            "title": (w.get("title") or "Untitled").strip(),
+            "year": w.get("publication_year"),
+            "citations": w.get("cited_by_count") or 0,
+            "abstract": reconstruct_abstract(w.get("abstract_inverted_index")),
+            "pdf_url": pdf_url,
+            "source": "openalex",
+        })
+    return papers
+
+
+async def search_arxiv(query: str, limit: int = 6) -> list[dict]:
+    """Runs arXiv search in a thread and respects arXiv's polite delay."""
+    if not query or not query.strip() or limit <= 0:
+        return []
+
+    def _fetch() -> list[dict]:
+        search = arxiv.Search(
+            query=query.strip(),
+            max_results=limit,
+            sort_by=arxiv.SortCriterion.Relevance,
+        )
+        client = arxiv.Client(page_size=limit, delay_seconds=3.0, num_retries=2)
+        items = []
+        for r in client.results(search):
+            doi = _normalize_doi(r.doi) or r.entry_id
+            items.append({
+                "doi": doi,
+                "title": " ".join((r.title or "Untitled").split()),
+                "year": r.published.year if r.published else None,
+                "citations": 0,
+                "abstract": " ".join((r.summary or "").split()),
+                "pdf_url": r.pdf_url,
+                "source": "arxiv",
+            })
+        return items
+
+    return await asyncio.to_thread(_fetch)
+
+
+async def fetch_pdf_limitations(pdf_url: str | None, max_chars: int = 3500) -> str:
+    """Downloads an open-access PDF and extracts Limitations / Future Work / Conclusion snippets."""
+    if not pdf_url or max_chars <= 0:
+        return ""
+    if not pdf_url.lower().startswith(("http://", "https://")):
+        return ""
+
+    try:
+        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+            resp = await client.get(pdf_url, headers={"User-Agent": "ResearchGapBeta/0.1"})
+            if resp.status_code != 200:
+                return ""
+            content_length = resp.headers.get("content-length")
+            if content_length and content_length.isdigit() and int(content_length) > MAX_PDF_BYTES:
+                return ""
+            pdf_bytes = resp.content
+            if len(pdf_bytes) > MAX_PDF_BYTES:
+                return ""
+            content_type = resp.headers.get("content-type", "").lower()
+            if "pdf" not in content_type and not pdf_bytes.startswith(b"%PDF-"):
+                return ""
+    except Exception:
+        return ""
+
+    def _parse(data: bytes) -> str:
+        try:
+            with fitz.open(stream=data, filetype="pdf") as doc:
+                full_text = "\n".join(page.get_text("text") for page in doc)
+        except Exception:
+            return ""
+
+        cleaned = strip_references(full_text)
+        # Prioritize Limitations / Discussion / Future Work / Conclusion sections
+        match = re.search(
+            r"(?im)^(?:\d+\.?\s*)?(limitations?|future\s+work|discussion|conclusions?)\b",
+            cleaned,
+        )
+        if match:
+            return cleaned[match.start() : match.start() + max_chars].strip()
+        # Fallback: take the last portion before references
+        return cleaned[-max_chars:].strip()
+
+    return await asyncio.to_thread(_parse, pdf_bytes)
+
+
+def strip_references(text: str) -> str:
+    """Removes the References/Bibliography tail to avoid false plagiarism matches."""
+    pattern = re.compile(r"(?im)^\s*(?:\d+\.?\s*)?(references|bibliography|works\s+cited)\s*$")
+    matches = list(pattern.finditer(text))
+    if matches:
+        # Cut at the last occurrence in the latter half of the document
+        last_match = matches[-1]
+        if last_match.start() > len(text) * 0.4:
+            return text[: last_match.start()].strip()
+    return text.strip()
+
+
+def extract_uploaded_draft(filename: str, file_bytes: bytes) -> str:
+    """Extracts clean text from an uploaded .pdf, .docx, or .txt manuscript."""
+    if not filename:
+        raise ValueError("Missing filename.")
+    if not file_bytes:
+        raise ValueError("Uploaded file is empty.")
+
+    ext = os.path.splitext(filename)[1].lower()
+    if ext == ".pdf":
+        with fitz.open(stream=file_bytes, filetype="pdf") as doc:
+            text = "\n".join(page.get_text("text") for page in doc)
+    elif ext == ".docx":
+        doc = Document(io.BytesIO(file_bytes))
+        text = "\n".join(p.text for p in doc.paragraphs if p.text.strip())
+    elif ext == ".txt":
+        text = file_bytes.decode("utf-8-sig", errors="ignore")
+    else:
+        raise ValueError("Unsupported file format. Please upload .pdf, .docx, or .txt.")
+
+    return strip_references(re.sub(r"\s+\n", "\n", text))
