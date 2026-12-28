@@ -29,6 +29,7 @@
 html {
   color-scheme: light;
   scroll-behavior: smooth;
+  scrollbar-gutter: stable;
 }
 
 @media (pointer: fine) {
