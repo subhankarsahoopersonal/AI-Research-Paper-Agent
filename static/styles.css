@@ -352,6 +352,13 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
   display: flex;
   flex-direction: column;
   gap: 18px;
+  border-radius: var(--radius-md);
+  transition: box-shadow var(--dur-fast) var(--ease-out-expo),
+    background-color var(--dur-fast) var(--ease-out-expo);
+}
+
+.control-rail.is-rail-dragover {
+  box-shadow: 0 0 0 1.5px var(--academic-teal), 0 0 0 6px var(--academic-teal-soft);
 }
 
 .rail-intro h1,
@@ -686,12 +693,34 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 8px 12px;
+  padding: 8px 10px;
   background: var(--academic-teal-soft);
   border: 1px solid var(--teal-border);
   border-radius: var(--radius-sm);
   font-size: 0.9rem;
   animation: panelReveal var(--dur-base) var(--ease-out-expo);
+}
+
+.file-pill-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.file-type-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 7px;
+  border-radius: 3px;
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-text);
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  flex-shrink: 0;
 }
 
 .file-pill-name {
@@ -700,6 +729,7 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
 }
 
 .icon-btn {

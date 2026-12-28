@@ -850,19 +850,31 @@
   let selectedFile = null;
   const fileInput = $("#plag-file");
   const dropzone = $("#dropzone");
+  const plagRail = $("#panel-plagiarism .control-rail");
   const plagSubmit = $("#plag-submit");
+
+  function getFileExtLabel(filename) {
+    const idx = filename.lastIndexOf(".");
+    if (idx === -1 || idx === filename.length - 1) return "FILE";
+    return filename.slice(idx + 1).toUpperCase().slice(0, 6);
+  }
 
   function setSelectedFile(file) {
     selectedFile = file || null;
     clearInlineError("plag-file-error");
     const pill = $("#file-selected-row");
+    const badge = $("#file-selected-badge");
     if (selectedFile) {
+      badge.textContent = getFileExtLabel(selectedFile.name);
+      badge.hidden = false;
       $("#file-selected-name").textContent = `${selectedFile.name} (${formatBytes(selectedFile.size)})`;
       pill.hidden = false;
       plagSubmit.disabled = false;
       $("#dropzone-primary").textContent = "Replace manuscript";
     } else {
       fileInput.value = "";
+      badge.textContent = "";
+      badge.hidden = true;
       pill.hidden = true;
       plagSubmit.disabled = true;
       $("#dropzone-primary").textContent = "Drop a manuscript here";
@@ -879,22 +891,40 @@
   fileInput.addEventListener("change", () => {
     if (fileInput.files?.[0]) setSelectedFile(fileInput.files[0]);
   });
-  ["dragenter", "dragover"].forEach((evt) => {
-    dropzone.addEventListener(evt, (e) => {
+
+  let railDragDepth = 0;
+  function setRailDragState(active) {
+    if (plagRail) plagRail.classList.toggle("is-rail-dragover", active);
+    dropzone.classList.toggle("is-dragover", active);
+    $("#dropzone-primary").textContent = active
+      ? "Drop anywhere on this panel"
+      : selectedFile
+      ? "Replace manuscript"
+      : "Drop a manuscript here";
+  }
+
+  if (plagRail) {
+    plagRail.addEventListener("dragenter", (e) => {
       e.preventDefault();
-      dropzone.classList.add("is-dragover");
+      railDragDepth += 1;
+      setRailDragState(true);
     });
-  });
-  ["dragleave", "drop"].forEach((evt) => {
-    dropzone.addEventListener(evt, (e) => {
+    plagRail.addEventListener("dragover", (e) => {
       e.preventDefault();
-      dropzone.classList.remove("is-dragover");
     });
-  });
-  dropzone.addEventListener("drop", (e) => {
-    const file = e.dataTransfer?.files?.[0];
-    if (file) setSelectedFile(file);
-  });
+    plagRail.addEventListener("dragleave", (e) => {
+      e.preventDefault();
+      railDragDepth = Math.max(0, railDragDepth - 1);
+      if (railDragDepth === 0) setRailDragState(false);
+    });
+    plagRail.addEventListener("drop", (e) => {
+      e.preventDefault();
+      railDragDepth = 0;
+      setRailDragState(false);
+      const file = e.dataTransfer?.files?.[0];
+      if (file) setSelectedFile(file);
+    });
+  }
   $("#file-clear-btn").addEventListener("click", () => setSelectedFile(null));
 
   function tokenizeWithSpans(text) {
