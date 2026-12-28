@@ -82,7 +82,7 @@ async def run_gap_finder(topic: str, year_from: int = 2022, max_papers: int = 12
     for q in queries:
         oa_results, ax_results = await asyncio.gather(
             search_openalex(q, year_from=year_from, limit=6),
-            search_arxiv(q, limit=4),
+            search_arxiv(q, limit=4, year_from=year_from),
             return_exceptions=True,
         )
         for source_name, batch in (("OpenAlex", oa_results), ("arXiv", ax_results)):
@@ -90,6 +90,8 @@ async def run_gap_finder(topic: str, year_from: int = 2022, max_papers: int = 12
                 logger.warning("%s search failed for query %r: %s", source_name, q, batch)
                 continue
             for p in batch:
+                if p.get("year") and p["year"] < year_from:
+                    continue
                 key = (p.get("doi") or p.get("title") or "").lower().strip()
                 if key and key not in seen_keys and p.get("abstract"):
                     seen_keys.add(key)
@@ -101,8 +103,11 @@ async def run_gap_finder(topic: str, year_from: int = 2022, max_papers: int = 12
     if not selected:
         return {"topic": topic, "queries_used": queries, "papers_analyzed": 0, "error": "No papers found."}
 
-    # 3. ENRICH: Pull Limitations/Future Work text from top 5 open-access PDFs concurrently
-    top_for_pdf = selected[:5]
+    # 3. ENRICH: Pull Limitations/Future Work text from top 5 papers with direct PDF links
+    top_for_pdf = [
+        p for p in selected
+        if p.get("pdf_url") and ("pdf" in p["pdf_url"].lower() or "download" in p["pdf_url"].lower())
+    ][:5]
     pdf_snippets = await asyncio.gather(
         *(fetch_pdf_limitations(p.get("pdf_url")) for p in top_for_pdf),
         return_exceptions=True,

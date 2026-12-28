@@ -112,7 +112,7 @@ async def run_plagiarism_check(
     for q in queries:
         oa, ax = await asyncio.gather(
             search_openalex(q, year_from=2018, limit=8),
-            search_arxiv(q, limit=5),
+            search_arxiv(q, limit=5, year_from=2018),
             return_exceptions=True,
         )
         for source_name, batch in (("OpenAlex", oa), ("arXiv", ax)):

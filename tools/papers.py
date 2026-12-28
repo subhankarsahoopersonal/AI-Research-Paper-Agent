@@ -75,20 +75,23 @@ async def search_openalex(query: str, year_from: int = 2022, limit: int = 10) ->
     return papers
 
 
-async def search_arxiv(query: str, limit: int = 6) -> list[dict]:
+async def search_arxiv(query: str, limit: int = 6, year_from: int | None = None) -> list[dict]:
     """Runs arXiv search in a thread and respects arXiv's polite delay."""
     if not query or not query.strip() or limit <= 0:
         return []
 
     def _fetch() -> list[dict]:
+        fetch_limit = min(limit * 3, 25) if year_from is not None else limit
         search = arxiv.Search(
             query=query.strip(),
-            max_results=limit,
+            max_results=fetch_limit,
             sort_by=arxiv.SortCriterion.Relevance,
         )
-        client = arxiv.Client(page_size=limit, delay_seconds=3.0, num_retries=2)
+        client = arxiv.Client(page_size=fetch_limit, delay_seconds=3.0, num_retries=2)
         items = []
         for r in client.results(search):
+            if year_from is not None and r.published and r.published.year < year_from:
+                continue
             doi = _normalize_doi(r.doi) or r.entry_id
             items.append({
                 "doi": doi,
@@ -99,6 +102,8 @@ async def search_arxiv(query: str, limit: int = 6) -> list[dict]:
                 "pdf_url": r.pdf_url,
                 "source": "arxiv",
             })
+            if len(items) >= limit:
+                break
         return items
 
     return await asyncio.to_thread(_fetch)
