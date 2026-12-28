@@ -323,7 +323,7 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
 .workspace {
   max-width: 1260px;
   margin: 0 auto;
-  padding: 36px 28px 80px;
+  padding: 28px 28px 72px;
 }
 
 .workbench {
@@ -351,7 +351,7 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
 .control-rail {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 18px;
 }
 
 .rail-intro h1,
@@ -377,7 +377,7 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
 .desk-form {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
 }
 
 .field {
@@ -518,7 +518,7 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
 .method-notes,
 .history-block {
   border-top: 1px solid var(--rule-frost);
-  padding-top: 18px;
+  padding-top: 14px;
 }
 
 .history-header {
