@@ -27,7 +27,14 @@
 }
 
 html {
+  color-scheme: light;
   scroll-behavior: smooth;
+}
+
+@media (pointer: fine) {
+  html {
+    overscroll-behavior: none;
+  }
 }
 
 body {
@@ -37,7 +44,27 @@ body {
   font-family: var(--font-sans);
   font-size: 16px;
   line-height: 1.55;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: rgba(14, 107, 110, 0.14);
   -webkit-font-smoothing: antialiased;
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 60;
+  background: var(--ink-navy);
+  color: #FFFFFF;
+  padding: 10px 16px;
+  font-size: 0.92rem;
+  font-weight: 600;
+  text-decoration: none;
+  border-radius: 0 0 var(--radius-sm) 0;
+}
+
+.skip-link:focus-visible {
+  left: 0;
 }
 
 [hidden] {
@@ -188,6 +215,9 @@ body {
 .control-rail {
   position: sticky;
   top: 88px;
+  max-height: calc(100vh - 104px);
+  overflow-y: auto;
+  padding-bottom: 16px;
   display: flex;
   flex-direction: column;
   gap: 24px;
@@ -200,6 +230,7 @@ body {
   font-weight: 500;
   line-height: 1.18;
   letter-spacing: -0.02em;
+  text-wrap: balance;
   margin: 0 0 10px;
   color: var(--ink-navy);
 }
@@ -254,9 +285,10 @@ body {
   border-color: var(--ink-muted);
 }
 
-.field textarea:focus,
-.field input[type="number"]:focus {
-  outline: none;
+.field textarea:focus-visible,
+.field input[type="number"]:focus-visible {
+  outline: 2px solid var(--academic-teal);
+  outline-offset: 0;
   border-color: var(--academic-teal);
   box-shadow: 0 0 0 3px var(--academic-teal-soft);
 }
@@ -265,6 +297,17 @@ body {
   margin: 0;
   font-size: 0.84rem;
   color: var(--ink-muted);
+}
+
+.field-note {
+  margin-top: 12px;
+}
+
+.field-error {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--signal-crimson);
 }
 
 .field-row {
@@ -353,6 +396,8 @@ body {
 
 /* Dropzone */
 .dropzone {
+  width: 100%;
+  font-family: var(--font-sans);
   border: 1.5px dashed var(--rule-strong);
   border-radius: var(--radius-md);
   background: var(--surface-pure);
@@ -495,6 +540,7 @@ body {
   font-family: var(--font-serif);
   font-size: 1.45rem;
   font-weight: 500;
+  text-wrap: balance;
   margin: 0;
 }
 
@@ -522,6 +568,7 @@ body {
   font-family: var(--font-serif);
   font-size: 1.4rem;
   font-weight: 500;
+  text-wrap: balance;
   margin: 0 0 4px;
 }
 
@@ -606,6 +653,7 @@ body {
   font-family: var(--font-serif);
   font-size: 1.25rem;
   font-weight: 500;
+  text-wrap: balance;
   color: #7A1A13;
 }
 
@@ -651,6 +699,7 @@ body {
   font-weight: 500;
   line-height: 1.22;
   letter-spacing: -0.015em;
+  text-wrap: balance;
   margin: 0 0 10px;
 }
 
@@ -680,6 +729,7 @@ body {
   font-size: 1.4rem;
   font-weight: 600;
   line-height: 1.1;
+  font-variant-numeric: tabular-nums;
   color: var(--ink-navy);
 }
 
@@ -734,6 +784,7 @@ body {
   font-family: var(--font-serif);
   font-size: 1.4rem;
   font-weight: 500;
+  text-wrap: balance;
   margin: 0;
   letter-spacing: -0.01em;
 }
@@ -774,6 +825,7 @@ body {
   font-size: 1.24rem;
   font-weight: 500;
   line-height: 1.3;
+  text-wrap: balance;
   margin: 0;
   color: var(--ink-navy);
 }
@@ -934,6 +986,11 @@ body {
   align-items: baseline;
 }
 
+.source-item > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .source-item:last-child {
   border-bottom: 0;
 }
@@ -969,6 +1026,7 @@ body {
 
 .source-year {
   font-size: 0.88rem;
+  font-variant-numeric: tabular-nums;
   color: var(--ink-muted);
   white-space: nowrap;
 }
@@ -1056,6 +1114,7 @@ body {
 .match-score {
   font-size: 0.88rem;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   color: var(--ink-slate);
 }
 
@@ -1067,6 +1126,8 @@ body {
 
 .compare-col {
   padding: 18px 20px;
+  min-width: 0;
+  overflow-wrap: break-word;
 }
 
 .compare-col + .compare-col {
@@ -1135,8 +1196,8 @@ body {
 /* Toast */
 .toast {
   position: fixed;
-  bottom: 24px;
-  right: 24px;
+  bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  right: calc(24px + env(safe-area-inset-right, 0px));
   background: var(--ink-navy);
   color: #FFFFFF;
   padding: 10px 16px;
@@ -1164,6 +1225,9 @@ body {
 
   .control-rail {
     position: static;
+    max-height: none;
+    overflow-y: visible;
+    padding-bottom: 0;
   }
 
   .compare-grid {

@@ -3,6 +3,11 @@
 
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  const intFmt = new Intl.NumberFormat();
+  const pctFmt = new Intl.NumberFormat(undefined, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
 
   // ---------- Safe DOM helpers ----------
   function el(tag, attrs = {}, children = []) {
@@ -106,21 +111,47 @@
   const panelGaps = $("#panel-gaps");
   const panelPlag = $("#panel-plagiarism");
 
-  function switchTab(mode) {
+  const tabs = [tabGaps, tabPlag];
+
+  function switchTab(mode, focusTab = false) {
     const isGaps = mode === "gaps";
     tabGaps.setAttribute("aria-selected", String(isGaps));
+    tabGaps.tabIndex = isGaps ? 0 : -1;
     tabPlag.setAttribute("aria-selected", String(!isGaps));
+    tabPlag.tabIndex = isGaps ? -1 : 0;
     panelGaps.hidden = !isGaps;
     panelPlag.hidden = isGaps;
-    history.replaceState(null, "", isGaps ? "#gaps" : "#originality");
+    const targetHash = isGaps ? "#gaps" : "#originality";
+    if (window.location.hash !== targetHash) {
+      history.replaceState(null, "", targetHash);
+    }
+    if (focusTab) {
+      (isGaps ? tabGaps : tabPlag).focus();
+    }
   }
 
   tabGaps.addEventListener("click", () => switchTab("gaps"));
   tabPlag.addEventListener("click", () => switchTab("plagiarism"));
 
-  if (window.location.hash === "#originality") {
-    switchTab("plagiarism");
-  }
+  tabs.forEach((tab, idx) => {
+    tab.addEventListener("keydown", (e) => {
+      let nextIdx = null;
+      if (e.key === "ArrowRight") nextIdx = (idx + 1) % tabs.length;
+      else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tabs.length) % tabs.length;
+      else if (e.key === "Home") nextIdx = 0;
+      else if (e.key === "End") nextIdx = tabs.length - 1;
+      if (nextIdx !== null) {
+        e.preventDefault();
+        switchTab(nextIdx === 0 ? "gaps" : "plagiarism", true);
+      }
+    });
+  });
+
+  window.addEventListener("hashchange", () => {
+    switchTab(window.location.hash === "#originality" ? "plagiarism" : "gaps");
+  });
+
+  switchTab(window.location.hash === "#originality" ? "plagiarism" : "gaps");
 
   // ---------- View State Helpers ----------
   function setDeskState(prefix, state) {
@@ -222,19 +253,19 @@
       ]),
       el("div", { class: "summary-stats" }, [
         el("div", { class: "stat-item" }, [
-          el("span", { class: "stat-value is-teal", text: String(gaps.length) }),
+          el("span", { class: "stat-value is-teal", text: intFmt.format(gaps.length) }),
           el("span", { class: "stat-label", text: gaps.length === 1 ? "research gap" : "research gaps" }),
         ]),
         el("div", { class: "stat-item" }, [
-          el("span", { class: "stat-value", text: String(data.papers_analyzed ?? sources.length) }),
+          el("span", { class: "stat-value", text: intFmt.format(data.papers_analyzed ?? sources.length) }),
           el("span", { class: "stat-label", text: "papers analyzed" }),
         ]),
         el("div", { class: "stat-item" }, [
-          el("span", { class: "stat-value", text: String(matrix.length) }),
+          el("span", { class: "stat-value", text: intFmt.format(matrix.length) }),
           el("span", { class: "stat-label", text: "compared studies" }),
         ]),
         el("div", { class: "stat-item" }, [
-          el("span", { class: "stat-value", text: String(data.dropped_hallucinated_citations ?? 0) }),
+          el("span", { class: "stat-value", text: intFmt.format(data.dropped_hallucinated_citations ?? 0) }),
           el("span", { class: "stat-label", text: "unverified DOIs removed" }),
         ]),
       ]),
@@ -413,20 +444,57 @@
     setDeskState("gaps", "results");
   }
 
+  function clearInlineError(id) {
+    const node = $(`#${id}`);
+    if (node) {
+      node.textContent = "";
+      node.hidden = true;
+    }
+  }
+
+  function setInlineError(id, message) {
+    const node = $(`#${id}`);
+    if (node) {
+      node.textContent = message;
+      node.hidden = false;
+    }
+  }
+
+  $("#gap-topic").addEventListener("input", () => clearInlineError("gap-topic-error"));
+  $("#gap-year").addEventListener("input", () => clearInlineError("gap-params-error"));
+  $("#gap-max").addEventListener("input", () => clearInlineError("gap-params-error"));
+
   async function runGapsSubmit(e) {
     if (e) e.preventDefault();
-    const topic = $("#gap-topic").value.trim();
-    const yearFrom = Number($("#gap-year").value);
-    const maxPapers = Number($("#gap-max").value);
+    clearInlineError("gap-topic-error");
+    clearInlineError("gap-params-error");
 
+    const topic = $("#gap-topic").value.trim();
+    const yearRaw = $("#gap-year").value.trim();
+    const maxRaw = $("#gap-max").value.trim();
+    const yearFrom = Number(yearRaw);
+    const maxPapers = Number(maxRaw);
+
+    let firstInvalid = null;
     if (topic.length < 5) {
-      showError("gaps", "Enter a longer research topic", "Please provide at least 5 characters so the planner can build focused search queries.");
-      $("#gap-topic").focus();
+      setInlineError("gap-topic-error", "Enter at least 5 characters so the planner can build focused queries.");
+      firstInvalid = $("#gap-topic");
+    }
+    if (!yearRaw || !Number.isInteger(yearFrom) || yearFrom < 2000 || yearFrom > 2026) {
+      setInlineError("gap-params-error", "Published from must be a whole year between 2000 and 2026.");
+      if (!firstInvalid) firstInvalid = $("#gap-year");
+    } else if (!maxRaw || !Number.isInteger(maxPapers) || maxPapers < 3 || maxPapers > 20) {
+      setInlineError("gap-params-error", "Papers to analyze must be a whole number between 3 and 20.");
+      if (!firstInvalid) firstInvalid = $("#gap-max");
+    }
+    if (firstInvalid) {
+      firstInvalid.focus();
       return;
     }
 
     const submitBtn = $("#gaps-submit");
     submitBtn.disabled = true;
+    submitBtn.textContent = "Searching…";
     setDeskState("gaps", "loading");
     const stopStepper = startStageStepper("gaps-stages", "gaps-stage", [
       "Expanding your topic into focused academic queries…",
@@ -442,8 +510,8 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           topic,
-          year_from: Number.isFinite(yearFrom) ? yearFrom : 2022,
-          max_papers: Number.isFinite(maxPapers) ? maxPapers : 10,
+          year_from: yearFrom,
+          max_papers: maxPapers,
         }),
       });
       if (!resp.ok) {
@@ -461,6 +529,7 @@
     } finally {
       stopStepper();
       submitBtn.disabled = false;
+      submitBtn.textContent = "Find research gaps";
     }
   }
 
@@ -475,6 +544,7 @@
 
   function setSelectedFile(file) {
     selectedFile = file || null;
+    clearInlineError("plag-file-error");
     const pill = $("#file-selected-row");
     if (selectedFile) {
       $("#file-selected-name").textContent = `${selectedFile.name} (${formatBytes(selectedFile.size)})`;
@@ -490,18 +560,12 @@
   }
 
   function formatBytes(bytes) {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    if (bytes < 1024) return `${intFmt.format(bytes)} B`;
+    if (bytes < 1024 * 1024) return `${pctFmt.format(bytes / 1024)} KB`;
+    return `${pctFmt.format(bytes / (1024 * 1024))} MB`;
   }
 
   dropzone.addEventListener("click", () => fileInput.click());
-  dropzone.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      fileInput.click();
-    }
-  });
   fileInput.addEventListener("change", () => {
     if (fileInput.files?.[0]) setSelectedFile(fileInput.files[0]);
   });
@@ -533,7 +597,7 @@
       : isPara
       ? "Paraphrase"
       : "Related citation";
-    const simPct = typeof item.similarity === "number" ? `${Math.round(item.similarity * 100)}% match` : "";
+    const simPct = typeof item.similarity === "number" ? `${intFmt.format(Math.round(item.similarity * 100))}% match` : "";
 
     return el("article", { class: `match-entry ${typeClass}` }, [
       el("div", { class: "match-head" }, [
@@ -612,20 +676,20 @@
           el("div", { class: "stat-item" }, [
             el("span", {
               class: `stat-value ${flaggedPct > 0 ? "is-crimson" : "is-teal"}`,
-              text: `${flaggedPct.toFixed(1)}%`,
+              text: `${pctFmt.format(flaggedPct)}%`,
             }),
             el("span", { class: "stat-label", text: "flagged overlap" }),
           ]),
           el("div", { class: "stat-item" }, [
-            el("span", { class: "stat-value", text: String(totalChunks) }),
+            el("span", { class: "stat-value", text: intFmt.format(totalChunks) }),
             el("span", { class: "stat-label", text: totalChunks === 1 ? "passage analyzed" : "passages analyzed" }),
           ]),
           el("div", { class: "stat-item" }, [
-            el("span", { class: "stat-value", text: String(data.reference_papers_checked ?? 0) }),
+            el("span", { class: "stat-value", text: intFmt.format(data.reference_papers_checked ?? 0) }),
             el("span", { class: "stat-label", text: "papers checked" }),
           ]),
           el("div", { class: "stat-item" }, [
-            el("span", { class: "stat-value is-teal", text: String(relatedCount) }),
+            el("span", { class: "stat-value is-teal", text: intFmt.format(relatedCount) }),
             el("span", { class: "stat-label", text: "related citations" }),
           ]),
         ]),
@@ -655,7 +719,7 @@
               ...data.queries_used.map((q) => el("span", { class: "query-chip", text: q })),
             ])
           : null,
-        data.note ? el("p", { class: "field-hint", style: "margin-top:12px", text: data.note }) : null,
+        data.note ? el("p", { class: "field-hint field-note", text: data.note }) : null,
       ])
     );
 
@@ -708,12 +772,15 @@
 
   async function runPlagSubmit(e) {
     if (e) e.preventDefault();
+    clearInlineError("plag-file-error");
     if (!selectedFile) {
-      showError("plag", "Select a manuscript file", "Choose a .pdf, .docx, or .txt file before running the check.");
+      setInlineError("plag-file-error", "Choose a .pdf, .docx, or .txt manuscript file before checking.");
+      dropzone.focus();
       return;
     }
 
     plagSubmit.disabled = true;
+    plagSubmit.textContent = "Checking…";
     setDeskState("plag", "loading");
     const stopStepper = startStageStepper("plag-stages", "plag-stage", [
       "Extracting clean paragraphs and stripping references…",
@@ -745,6 +812,7 @@
     } finally {
       stopStepper();
       plagSubmit.disabled = !selectedFile;
+      plagSubmit.textContent = "Check manuscript";
     }
   }
 
