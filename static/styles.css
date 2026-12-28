@@ -81,7 +81,13 @@ html[data-theme="dark"] {
 html {
   color-scheme: light;
   scroll-behavior: smooth;
-  scrollbar-gutter: stable;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+html::-webkit-scrollbar,
+body::-webkit-scrollbar {
+  display: none;
 }
 
 @media (pointer: fine) {
@@ -343,14 +349,9 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
 
 /* ==================== Control Rail ==================== */
 .control-rail {
-  position: sticky;
-  top: 88px;
-  max-height: calc(100vh - 104px);
-  overflow-y: auto;
-  padding-bottom: 16px;
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 20px;
 }
 
 .rail-intro h1,
