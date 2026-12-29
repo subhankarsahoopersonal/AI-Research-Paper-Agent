@@ -1336,7 +1336,7 @@
         if (agentSessionId) sessionStorage.setItem(AGENT_SESSION_KEY, agentSessionId);
         else sessionStorage.removeItem(AGENT_SESSION_KEY);
       } catch {}
-      $("#agent-session-id").textContent = agentSessionId || "Not started";
+      $("#agent-session-id").textContent = agentSessionId || "New";
     }
     if (typeof papersCount === "number") {
       $("#agent-papers-count").textContent = intFmt.format(papersCount);
@@ -1521,19 +1521,19 @@
     const a = args || {};
     switch (name) {
       case "search_literature":
-        return `Search ${a.source || "OpenAlex + arXiv"}: "${a.query || ""}" (${a.year_from || 2022}+)`;
+        return `Search: "${a.query || ""}"`;
       case "rerank_stored_papers":
-        return `Rank stored papers for "${a.topic || ""}"`;
+        return `Rank papers: "${a.topic || ""}"`;
       case "read_paper_limitations":
-        return `Read PDF limitations: ${shortDoiLabel(a.paper_key_or_doi || "")}`;
+        return `Read PDF: ${shortDoiLabel(a.paper_key_or_doi || "")}`;
       case "inspect_draft_info":
-        return "Inspect attached manuscript chunks";
+        return "Inspect draft";
       case "scan_draft_lexical":
-        return "Scan draft for exact/patchwork overlap (MinHash LSH)";
+        return "Lexical overlap scan";
       case "scan_draft_semantic":
-        return "Scan draft for semantic paraphrase (embeddings + judge)";
+        return "Semantic paraphrase scan";
       case "verify_report_citations":
-        return `Verify ${(a.dois || []).length} cited DOI(s) against session memory`;
+        return `Verify ${(a.dois || []).length} DOIs`;
       default:
         return name;
     }
@@ -1541,27 +1541,27 @@
 
   function formatToolResultSummary(name, result) {
     if (!result || result.ok === false) {
-      return result?.error || "Tool returned an error.";
+      return result?.error || "Error";
     }
     switch (name) {
       case "search_literature":
-        return `Retrieved ${result.returned_count ?? 0} papers (+${result.added_count ?? 0} new, ${result.total_stored_papers ?? 0} total in session).`;
+        return `${result.returned_count ?? 0} found (+${result.added_count ?? 0} new)`;
       case "rerank_stored_papers":
-        return `Ranked ${result.ranked_count ?? 0} relevant papers from ${result.total_stored_papers ?? 0} stored.`;
+        return `${result.ranked_count ?? 0} ranked`;
       case "read_paper_limitations":
-        return `Extracted limitations excerpt from "${result.title || "paper"}"${result.cached ? " (cached)" : ""}.`;
+        return result.cached ? "Cached excerpt" : "Extracted";
       case "inspect_draft_info":
-        return `Loaded "${result.filename || "draft"}" (${result.total_chunks ?? 0} chunks).`;
+        return `${result.total_chunks ?? 0} chunks`;
       case "scan_draft_lexical":
-        return `Scanned ${result.chunks_scanned ?? 0} chunks against ${result.reference_papers_checked ?? 0} papers: ${result.matches_count ?? 0} lexical match(es).`;
+        return `${result.matches_count ?? 0} lexical matches`;
       case "scan_draft_semantic":
-        return `Scanned ${result.chunks_scanned ?? 0} chunks: ${result.confirmed_paraphrases_count ?? 0} paraphrase(s), ${result.related_citations_count ?? 0} related citation(s).`;
+        return `${result.confirmed_paraphrases_count ?? 0} paraphrases, ${result.related_citations_count ?? 0} related`;
       case "verify_report_citations":
         return result.all_valid
-          ? `All ${result.verified_dois?.length ?? 0} cited DOI(s) verified.`
-          : `Verified ${result.verified_dois?.length ?? 0}; ${result.invalid_dois?.length ?? 0} invalid DOI(s) flagged.`;
+          ? `${result.verified_dois?.length ?? 0} verified`
+          : `${result.verified_dois?.length ?? 0} valid, ${result.invalid_dois?.length ?? 0} invalid`;
       default:
-        return "Completed.";
+        return "Done";
     }
   }
 
@@ -1571,7 +1571,7 @@
     const card = el("article", { class: "agent-msg agent-msg-user" }, [
       el("div", { class: "agent-msg-head" }, [
         el("span", { class: "agent-role-label", text: "You" }),
-        attachedName ? el("span", { class: "agent-model-pill", text: `Draft: ${attachedName}` }) : null,
+        attachedName ? el("span", { class: "agent-model-note", text: attachedName }) : null,
       ]),
       el("p", { class: "agent-user-text", text: messageText }),
     ]);
@@ -1580,9 +1580,9 @@
   }
 
   function createAssistantTurnCard() {
-    const modelPill = el("span", { class: "agent-model-pill", text: "Starting…" });
+    const modelNote = el("span", { class: "agent-model-note", text: "" });
     const spinner = el("span", { class: "spinner", "aria-hidden": "true" });
-    const statusText = el("span", { text: "Connecting to agent stream…" });
+    const statusText = el("span", { text: "Thinking…" });
     const statusRow = el("div", { class: "agent-status-row" }, [spinner, statusText]);
     const traceList = el("ul", { class: "agent-trace-list", hidden: true });
     const replyBody = el("div", { class: "agent-reply-body", hidden: true });
@@ -1590,8 +1590,8 @@
 
     const card = el("article", { class: "agent-msg" }, [
       el("div", { class: "agent-msg-head" }, [
-        el("span", { class: "agent-role-label", text: "Research Agent" }),
-        modelPill,
+        el("span", { class: "agent-role-label", text: "Folio" }),
+        modelNote,
       ]),
       statusRow,
       traceList,
@@ -1601,7 +1601,7 @@
     agentThread.appendChild(card);
     card.scrollIntoView({ behavior: "smooth", block: "nearest" });
 
-    return { card, modelPill, statusRow, statusText, traceList, replyBody, footer };
+    return { card, modelNote, statusRow, statusText, traceList, replyBody, footer };
   }
 
   async function runAgentSubmit(e) {
@@ -1610,12 +1610,12 @@
 
     const message = agentInput.value.trim();
     if (!message && !agentAttachedFile) {
-      setInlineError("agent-input-error", "Enter a prompt or attach a manuscript file first.");
+      setInlineError("agent-input-error", "Enter a question or attach a draft.");
       agentInput.focus();
       return;
     }
 
-    const displayMessage = message || "Inspect the attached manuscript and check it for overlap and related citations.";
+    const displayMessage = message || "Check the attached draft for overlap and related citations.";
     const sendFile = agentAttachedFile && !agentUploadedOnce ? agentAttachedFile : null;
 
     appendUserTurnCard(displayMessage, sendFile ? sendFile.name : null);
@@ -1627,7 +1627,7 @@
 
     agentAbortController = new AbortController();
     agentSubmit.disabled = true;
-    agentSubmit.textContent = "Running…";
+    agentSubmit.textContent = "Working…";
     agentStop.hidden = false;
 
     try {
@@ -1670,21 +1670,15 @@
             draftChunks: payload.draft_chunks,
           });
         } else if (eventName === "thinking") {
-          turnUi.modelPill.textContent = payload.model || "Gemini";
-          turnUi.statusText.textContent = `Step ${payload.step}/${payload.max_steps}: ${payload.message || "Thinking…"}`;
+          turnUi.statusText.textContent = `Step ${payload.step} of ${payload.max_steps}`;
         } else if (eventName === "tool_call") {
           turnUi.traceList.hidden = false;
-          const badge = el("span", { class: "agent-trace-badge", text: "Running…" });
-          const detail = el("span", { class: "agent-trace-detail", text: `Step ${payload.step} · ${payload.name}` });
+          const outcome = el("span", { class: "agent-trace-outcome", text: "Running…" });
           const li = el("li", { class: "agent-trace-item is-running" }, [
-            el("div", { class: "agent-trace-top" }, [
-              el("span", { class: "agent-trace-title", text: formatToolLabel(payload.name, payload.args) }),
-              badge,
-            ]),
-            detail,
+            el("span", { class: "agent-trace-title", text: formatToolLabel(payload.name, payload.args) }),
+            outcome,
           ]);
-          li._badge = badge;
-          li._detail = detail;
+          li._outcome = outcome;
           turnUi.traceList.appendChild(li);
           if (payload.id) traceItemsById.set(payload.id, li);
           traceItemsFallback.push({ name: payload.name, li });
@@ -1699,8 +1693,7 @@
           if (li) {
             li.classList.remove("is-running");
             li.classList.add(ok ? "is-done" : "is-error");
-            li._badge.textContent = ok ? "Done" : payload.result?.cap_reached ? "Cap reached" : "Failed";
-            li._detail.textContent = formatToolResultSummary(payload.name, payload.result);
+            li._outcome.textContent = formatToolResultSummary(payload.name, payload.result);
           }
           if (typeof payload.papers_count === "number") {
             updateAgentSessionCard({ papersCount: payload.papers_count });
@@ -1712,7 +1705,7 @@
             draftFilename: payload.draft_filename,
           });
           turnUi.statusRow.hidden = true;
-          turnUi.modelPill.textContent = payload.model || "Gemini";
+          turnUi.modelNote.textContent = payload.model || "";
           turnUi.replyBody.hidden = false;
           renderSafeMarkdown(turnUi.replyBody, payload.reply || "");
 
@@ -1721,7 +1714,7 @@
           if (sources.length) {
             turnUi.footer.appendChild(
               el("div", { class: "agent-sources-row" }, [
-                el("span", { class: "query-caption", text: "Session sources:" }),
+                el("span", { class: "query-caption", text: "Sources:" }),
                 ...sources.map((s) =>
                   safeUrl(s.doi)
                     ? el("a", {
@@ -1761,7 +1754,7 @@
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
-        buffer += decoder.decode(value, { stream: true });
+        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
 
         let sepIndex;
         while ((sepIndex = buffer.indexOf("\n\n")) !== -1) {
@@ -1800,7 +1793,7 @@
     } finally {
       agentAbortController = null;
       agentSubmit.disabled = false;
-      agentSubmit.textContent = "Run agent";
+      agentSubmit.textContent = "Ask";
       agentStop.hidden = true;
     }
   }

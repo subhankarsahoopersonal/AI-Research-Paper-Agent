@@ -92,7 +92,7 @@
       <aside class="control-rail">
         <div class="rail-intro">
           <h1 class="rail-title">Find open research gaps</h1>
-          <p class="rail-copy">Search OpenAlex and arXiv, review open-access limitations, and surface verified literature gaps.</p>
+          <p class="rail-copy">Search OpenAlex and arXiv for verified literature gaps.</p>
         </div>
 
         <form id="gaps-form" class="desk-form" novalidate>
@@ -106,9 +106,9 @@
               minlength="5"
               autocomplete="off"
               aria-describedby="gap-topic-hint gap-topic-error"
-              placeholder="e.g. Federated learning for edge IoT anomaly detection…"
+              placeholder="e.g. Federated learning for edge IoT anomaly detection"
             ></textarea>
-            <p id="gap-topic-hint" class="field-hint">At least 5 characters. Specific method or domain terms return tighter matches.</p>
+            <p id="gap-topic-hint" class="field-hint">Min 5 characters. Specific terms work best.</p>
             <p id="gap-topic-error" class="field-error" role="alert" hidden></p>
           </div>
 
@@ -153,7 +153,7 @@
             <path d="M38 36L42.5 40.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
           </svg>
           <h2>No literature review yet</h2>
-          <p>Enter a topic on the left or choose an example to run a live search across OpenAlex and arXiv. Every cited DOI is verified against retrieved papers before display.</p>
+          <p>Enter a topic or pick an example to search OpenAlex and arXiv with verified DOIs.</p>
         </div>
 
         <div id="gaps-loading" class="loading-sheet" hidden>
@@ -195,7 +195,7 @@
       <aside class="control-rail">
         <div class="rail-intro">
           <h1 class="rail-title">Check a manuscript</h1>
-          <p class="rail-copy">Upload a draft to flag verbatim overlap, detect paraphrased arguments, and surface related citations.</p>
+          <p class="rail-copy">Scan a draft for verbatim overlap, paraphrases, and related citations.</p>
         </div>
 
         <form id="plag-form" class="desk-form" novalidate>
@@ -208,7 +208,7 @@
                 <path d="M4 16V18.5C4 19.33 4.67 20 5.5 20H18.5C19.33 20 20 19.33 20 18.5V16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
               </svg>
               <span class="dropzone-primary" id="dropzone-primary">Drop a manuscript here</span>
-              <span class="dropzone-secondary" id="dropzone-secondary">PDF, DOCX, or TXT (references removed automatically)</span>
+              <span class="dropzone-secondary" id="dropzone-secondary">PDF, DOCX, or TXT</span>
             </button>
             <p id="plag-file-error" class="field-error" role="alert" hidden></p>
           </div>
@@ -249,8 +249,8 @@
             <rect x="18" y="10" width="22" height="32" rx="2" fill="var(--paper-white)" stroke="currentColor" stroke-width="1.6"/>
             <path d="M23 19H35M23 25H35M23 31H30" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
           </svg>
-          <h2>No manuscript uploaded yet</h2>
-          <p>Choose a draft on the left to compare each paragraph against open-access abstracts from OpenAlex and arXiv. Flagged passages show side-by-side excerpts and reviewer reasoning.</p>
+          <h2>No manuscript uploaded</h2>
+          <p>Upload a draft to compare paragraphs against OpenAlex and arXiv abstracts.</p>
         </div>
 
         <div id="plag-loading" class="loading-sheet" hidden>
@@ -290,34 +290,34 @@
     <section id="panel-agent" class="workbench" role="tabpanel" aria-labelledby="tab-agent" hidden>
       <aside class="control-rail">
         <div class="rail-intro">
-          <h1 class="rail-title">Autonomous research agent</h1>
-          <p class="rail-copy">Converse across turns, attach a manuscript draft, and watch live tool calls across OpenAlex, arXiv, PDFs, and DOI verification.</p>
+          <h1 class="rail-title">Research agent</h1>
+          <p class="rail-copy">Ask follow-ups, attach a draft, and inspect live tool runs.</p>
         </div>
 
         <div class="agent-session-card">
           <div class="agent-session-head">
-            <span class="sample-label">Session memory</span>
-            <button type="button" id="agent-new-session" class="icon-btn">New session</button>
+            <span class="sample-label">Session</span>
+            <button type="button" id="agent-new-session" class="icon-btn">Reset</button>
           </div>
           <dl class="agent-session-stats">
             <div>
-              <dt>Session</dt>
-              <dd id="agent-session-id">Not started</dd>
+              <dt>ID</dt>
+              <dd id="agent-session-id">New</dd>
             </div>
             <div>
-              <dt>Stored papers</dt>
+              <dt>Papers</dt>
               <dd id="agent-papers-count">0</dd>
             </div>
             <div>
-              <dt>Attached draft</dt>
+              <dt>Draft</dt>
               <dd id="agent-draft-status">None</dd>
             </div>
           </dl>
-          <p class="field-hint">Per-turn caps: 2 literature searches, 3 PDF reads, 1 embedding scan.</p>
+          <p class="field-hint">Per turn: 2 searches, 3 PDFs, 1 scan.</p>
         </div>
 
         <div class="field">
-          <label for="agent-file">Attach manuscript (optional)</label>
+          <label for="agent-file">Draft (optional)</label>
           <input id="agent-file" type="file" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" class="sr-only">
           <button id="agent-attach-btn" type="button" class="btn-secondary">Attach PDF, DOCX, or TXT</button>
           <div id="agent-file-row" class="file-pill" hidden>
@@ -330,11 +330,11 @@
         </div>
 
         <div class="sample-topics">
-          <p class="sample-label">Try an agent task</p>
+          <p class="sample-label">Examples</p>
           <div class="sample-list">
-            <button type="button" class="sample-chip agent-sample-chip" data-prompt="Find concrete research gaps in federated learning for edge IoT anomaly detection (2022+) and verify every cited DOI.">Find &amp; verify gaps in edge IoT federated learning</button>
-            <button type="button" class="sample-chip agent-sample-chip" data-prompt="Search recent papers (2023+) on vision transformers for medical imaging, read open-access PDF limitations, and compare key bottlenecks.">Compare ViT medical imaging papers &amp; PDF limitations</button>
-            <button type="button" class="sample-chip agent-sample-chip" data-prompt="Inspect my attached manuscript, search matching literature, check for lexical or paraphrase overlap, and suggest related citations.">Audit attached manuscript for overlap &amp; citations</button>
+            <button type="button" class="sample-chip agent-sample-chip" data-prompt="Find concrete research gaps in federated learning for edge IoT anomaly detection (2022+) and verify every cited DOI.">Edge IoT federated learning gaps</button>
+            <button type="button" class="sample-chip agent-sample-chip" data-prompt="Search 2023+ papers on vision transformers for medical imaging, read open-access PDF limitations, and compare bottlenecks.">ViT medical imaging limitations</button>
+            <button type="button" class="sample-chip agent-sample-chip" data-prompt="Inspect my attached manuscript, search matching literature, check for lexical or paraphrase overlap, and suggest related citations.">Audit attached manuscript</button>
           </div>
         </div>
       </aside>
@@ -346,8 +346,8 @@
             <path d="M17 22h14M17 28h9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
             <circle cx="34" cy="14" r="4" fill="var(--academic-teal)"/>
           </svg>
-          <h2>Ready for multi-step research</h2>
-          <p>Unlike the one-shot tabs, this agent plans searches dynamically, reads PDF limitations when needed, verifies DOIs before answering, and remembers context across follow-up turns.</p>
+          <h2>Ask a research question</h2>
+          <p>Search papers, read PDF limitations, or audit an attached draft in one conversation.</p>
         </div>
 
         <div id="agent-thread" class="agent-thread" hidden aria-live="polite"></div>
@@ -358,17 +358,17 @@
             <textarea
               id="agent-input"
               name="message"
-              rows="3"
-              placeholder="Ask the research agent to explore gaps, inspect PDFs, check an attached draft, or refine previous results…"
+              rows="2"
+              placeholder="Ask a question or request a literature check…"
               aria-describedby="agent-input-error agent-composer-hint"
             ></textarea>
             <p id="agent-input-error" class="field-error" role="alert" hidden></p>
           </div>
           <div class="agent-composer-bar">
-            <span id="agent-composer-hint" class="field-hint">Enter to send · Shift+Enter for new line</span>
+            <span id="agent-composer-hint" class="field-hint">Enter to send</span>
             <div class="agent-composer-actions">
               <button id="agent-stop" type="button" class="btn-secondary" hidden>Stop</button>
-              <button id="agent-submit" type="submit" class="btn-primary">Run agent</button>
+              <button id="agent-submit" type="submit" class="btn-primary">Ask</button>
             </div>
           </div>
         </form>
