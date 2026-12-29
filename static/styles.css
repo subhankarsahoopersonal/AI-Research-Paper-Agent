@@ -329,7 +329,8 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
 .workspace {
   max-width: 1260px;
   margin: 0 auto;
-  padding: 28px 28px 72px;
+  padding: 28px 28px calc(72px + env(safe-area-inset-bottom, 0px));
+  overflow-x: clip;
 }
 
 .workbench {
@@ -752,6 +753,10 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
   text-decoration: underline;
 }
 
+.icon-btn[data-confirm="true"] {
+  color: var(--signal-crimson);
+}
+
 .method-list {
   list-style: none;
   margin: 0;
@@ -1070,6 +1075,8 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
   background: var(--surface-tint);
   padding: 4px 10px;
   border-radius: 999px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 /* Section Headings */
@@ -1713,6 +1720,7 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
   .control-rail,
   .toc-rail,
   .report-actions,
+  .agent-composer,
   .toast {
     display: none !important;
   }
@@ -1832,6 +1840,7 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
   margin: 2px 0 0;
   font-size: 0.86rem;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   color: var(--ink-navy);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1855,6 +1864,7 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
   border-radius: var(--radius-md);
   background: var(--surface-pure);
   padding: 16px 20px;
+  scroll-margin-top: 84px;
 }
 
 .agent-msg-user {
@@ -1924,6 +1934,8 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--ink-slate);
 }
 
@@ -1950,6 +1962,7 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
   color: var(--ink-navy);
   line-height: 1.62;
   max-width: 72ch;
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1959,6 +1972,7 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
 .agent-reply-body h3,
 .agent-reply-body h4 {
   font-family: var(--font-serif);
+  text-wrap: balance;
   margin: 8px 0 2px;
   color: var(--ink-navy);
 }
@@ -1989,6 +2003,10 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
   font-weight: 500;
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+.agent-reply-body a:hover {
+  color: var(--academic-teal-hover);
 }
 
 .agent-reply-footer {

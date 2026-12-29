@@ -382,7 +382,28 @@
     }
   }
 
-  $("#gaps-history-clear").addEventListener("click", () => {
+  function bindDestructiveConfirm(btn, confirmLabel, onConfirm) {
+    if (!btn) return;
+    btn.addEventListener("click", () => {
+      if (btn.dataset.confirm === "true") {
+        clearTimeout(btn._confirmTimer);
+        delete btn.dataset.confirm;
+        btn.textContent = btn.dataset.origLabel || btn.textContent;
+        onConfirm();
+        return;
+      }
+      btn.dataset.origLabel = btn.dataset.origLabel || btn.textContent;
+      btn.dataset.confirm = "true";
+      btn.textContent = confirmLabel;
+      clearTimeout(btn._confirmTimer);
+      btn._confirmTimer = setTimeout(() => {
+        delete btn.dataset.confirm;
+        btn.textContent = btn.dataset.origLabel;
+      }, 3500);
+    });
+  }
+
+  bindDestructiveConfirm($("#gaps-history-clear"), "Confirm clear", () => {
     try {
       localStorage.removeItem(HISTORY_KEYS.gaps);
     } catch {}
@@ -391,7 +412,7 @@
     showToast("Cleared recent gap searches");
   });
 
-  $("#plag-history-clear").addEventListener("click", () => {
+  bindDestructiveConfirm($("#plag-history-clear"), "Confirm clear", () => {
     try {
       localStorage.removeItem(HISTORY_KEYS.plag);
     } catch {}
@@ -1379,7 +1400,7 @@
     });
   });
 
-  $("#agent-new-session").addEventListener("click", async () => {
+  bindDestructiveConfirm($("#agent-new-session"), "Confirm reset", async () => {
     if (agentAbortController) {
       agentAbortController.abort();
       agentAbortController = null;
@@ -1416,7 +1437,7 @@
           parent.appendChild(document.createTextNode(m[0]));
         }
       } else if (m[4]) {
-        parent.appendChild(el("code", { text: m[4] }));
+        parent.appendChild(el("code", { translate: "no", text: m[4] }));
       } else if (m[5]) {
         parent.appendChild(el("strong", { text: m[5] }));
       } else if (m[6]) {
@@ -1580,7 +1601,7 @@
   }
 
   function createAssistantTurnCard() {
-    const modelNote = el("span", { class: "agent-model-note", text: "" });
+    const modelNote = el("span", { class: "agent-model-note", translate: "no", text: "" });
     const spinner = el("span", { class: "spinner", "aria-hidden": "true" });
     const statusText = el("span", { text: "Thinking…" });
     const statusRow = el("div", { class: "agent-status-row" }, [spinner, statusText]);
@@ -1719,6 +1740,7 @@
                   safeUrl(s.doi)
                     ? el("a", {
                         class: "doi-pill",
+                        translate: "no",
                         href: s.doi,
                         target: "_blank",
                         rel: "noopener noreferrer",
@@ -1809,6 +1831,13 @@
     }
   });
   agentInput.addEventListener("input", () => clearInlineError("agent-input-error"));
+
+  window.addEventListener("beforeunload", (e) => {
+    if (agentAbortController) {
+      e.preventDefault();
+      e.returnValue = "";
+    }
+  });
 
   updateAgentSessionCard({ sessionId: agentSessionId, papersCount: 0, draftFilename: null });
 

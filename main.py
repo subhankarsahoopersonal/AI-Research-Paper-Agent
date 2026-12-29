@@ -28,9 +28,17 @@ app.add_middleware(
 )
 
 
+@app.middleware("http")
+async def add_no_cache_for_ui(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        response.headers.setdefault("Cache-Control", "no-cache")
+    return response
+
+
 @app.get("/", include_in_schema=False)
 def serve_home():
-    return FileResponse(STATIC_DIR / "index.html")
+    return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 class GapRequest(BaseModel):

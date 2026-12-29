@@ -22,7 +22,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,400;6..72,500;6..72,600&family=Source+Sans+3:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/styles.css?v=20261229">
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -106,7 +106,7 @@
               minlength="5"
               autocomplete="off"
               aria-describedby="gap-topic-hint gap-topic-error"
-              placeholder="e.g. Federated learning for edge IoT anomaly detection"
+              placeholder="e.g. Federated learning for edge IoT anomaly detection…"
             ></textarea>
             <p id="gap-topic-hint" class="field-hint">Min 5 characters. Specific terms work best.</p>
             <p id="gap-topic-error" class="field-error" role="alert" hidden></p>
@@ -302,7 +302,7 @@
           <dl class="agent-session-stats">
             <div>
               <dt>ID</dt>
-              <dd id="agent-session-id">New</dd>
+              <dd id="agent-session-id" translate="no">New</dd>
             </div>
             <div>
               <dt>Papers</dt>
@@ -310,7 +310,7 @@
             </div>
             <div>
               <dt>Draft</dt>
-              <dd id="agent-draft-status">None</dd>
+              <dd id="agent-draft-status" translate="no">None</dd>
             </div>
           </dl>
           <p class="field-hint">Per turn: 2 searches, 3 PDFs, 1 scan.</p>
@@ -359,6 +359,7 @@
               id="agent-input"
               name="message"
               rows="2"
+              autocomplete="off"
               placeholder="Ask a question or request a literature check…"
               aria-describedby="agent-input-error agent-composer-hint"
             ></textarea>
@@ -378,6 +379,6 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-  <script src="/static/app.js" defer></script>
+  <script src="/static/app.js?v=20261229" defer></script>
 </body>
 </html>
