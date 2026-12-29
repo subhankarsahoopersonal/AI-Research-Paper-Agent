@@ -56,6 +56,14 @@
           aria-selected="false"
           aria-controls="panel-plagiarism"
         >Originality check</button>
+        <button
+          id="tab-agent"
+          class="mode-tab"
+          role="tab"
+          type="button"
+          aria-selected="false"
+          aria-controls="panel-agent"
+        >Research agent</button>
         <span class="tab-indicator" aria-hidden="true"></span>
       </nav>
 
@@ -276,6 +284,95 @@
         <a href="#plag-matches">Flagged passages</a>
         <a href="#plag-related">Related citations</a>
       </nav>
+    </section>
+
+    <!-- ======================== AUTONOMOUS AGENT VIEW ======================== -->
+    <section id="panel-agent" class="workbench" role="tabpanel" aria-labelledby="tab-agent" hidden>
+      <aside class="control-rail">
+        <div class="rail-intro">
+          <h1 class="rail-title">Autonomous research agent</h1>
+          <p class="rail-copy">Converse across turns, attach a manuscript draft, and watch live tool calls across OpenAlex, arXiv, PDFs, and DOI verification.</p>
+        </div>
+
+        <div class="agent-session-card">
+          <div class="agent-session-head">
+            <span class="sample-label">Session memory</span>
+            <button type="button" id="agent-new-session" class="icon-btn">New session</button>
+          </div>
+          <dl class="agent-session-stats">
+            <div>
+              <dt>Session</dt>
+              <dd id="agent-session-id">Not started</dd>
+            </div>
+            <div>
+              <dt>Stored papers</dt>
+              <dd id="agent-papers-count">0</dd>
+            </div>
+            <div>
+              <dt>Attached draft</dt>
+              <dd id="agent-draft-status">None</dd>
+            </div>
+          </dl>
+          <p class="field-hint">Per-turn caps: 2 literature searches, 3 PDF reads, 1 embedding scan.</p>
+        </div>
+
+        <div class="field">
+          <label for="agent-file">Attach manuscript (optional)</label>
+          <input id="agent-file" type="file" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" class="sr-only">
+          <button id="agent-attach-btn" type="button" class="btn-secondary">Attach PDF, DOCX, or TXT</button>
+          <div id="agent-file-row" class="file-pill" hidden>
+            <div class="file-pill-info">
+              <span id="agent-file-badge" class="file-type-badge">FILE</span>
+              <span id="agent-file-name" class="file-pill-name"></span>
+            </div>
+            <button type="button" id="agent-file-clear" class="icon-btn" aria-label="Remove attached draft">Remove</button>
+          </div>
+        </div>
+
+        <div class="sample-topics">
+          <p class="sample-label">Try an agent task</p>
+          <div class="sample-list">
+            <button type="button" class="sample-chip agent-sample-chip" data-prompt="Find concrete research gaps in federated learning for edge IoT anomaly detection (2022+) and verify every cited DOI.">Find &amp; verify gaps in edge IoT federated learning</button>
+            <button type="button" class="sample-chip agent-sample-chip" data-prompt="Search recent papers (2023+) on vision transformers for medical imaging, read open-access PDF limitations, and compare key bottlenecks.">Compare ViT medical imaging papers &amp; PDF limitations</button>
+            <button type="button" class="sample-chip agent-sample-chip" data-prompt="Inspect my attached manuscript, search matching literature, check for lexical or paraphrase overlap, and suggest related citations.">Audit attached manuscript for overlap &amp; citations</button>
+          </div>
+        </div>
+      </aside>
+
+      <div class="reading-desk agent-desk">
+        <div id="agent-empty" class="empty-state">
+          <svg class="empty-illustration" width="44" height="44" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+            <circle cx="24" cy="24" r="16" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M17 22h14M17 28h9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+            <circle cx="34" cy="14" r="4" fill="var(--academic-teal)"/>
+          </svg>
+          <h2>Ready for multi-step research</h2>
+          <p>Unlike the one-shot tabs, this agent plans searches dynamically, reads PDF limitations when needed, verifies DOIs before answering, and remembers context across follow-up turns.</p>
+        </div>
+
+        <div id="agent-thread" class="agent-thread" hidden aria-live="polite"></div>
+
+        <form id="agent-form" class="agent-composer" novalidate>
+          <div class="field">
+            <label for="agent-input" class="sr-only">Message to research agent</label>
+            <textarea
+              id="agent-input"
+              name="message"
+              rows="3"
+              placeholder="Ask the research agent to explore gaps, inspect PDFs, check an attached draft, or refine previous results…"
+              aria-describedby="agent-input-error agent-composer-hint"
+            ></textarea>
+            <p id="agent-input-error" class="field-error" role="alert" hidden></p>
+          </div>
+          <div class="agent-composer-bar">
+            <span id="agent-composer-hint" class="field-hint">Enter to send · Shift+Enter for new line</span>
+            <div class="agent-composer-actions">
+              <button id="agent-stop" type="button" class="btn-secondary" hidden>Stop</button>
+              <button id="agent-submit" type="submit" class="btn-primary">Run agent</button>
+            </div>
+          </div>
+        </form>
+      </div>
     </section>
   </main>
 

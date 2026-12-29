@@ -185,10 +185,18 @@
   // ---------- Mode Tabs ----------
   const tabGaps = $("#tab-gaps");
   const tabPlag = $("#tab-plagiarism");
+  const tabAgent = $("#tab-agent");
   const panelGaps = $("#panel-gaps");
   const panelPlag = $("#panel-plagiarism");
+  const panelAgent = $("#panel-agent");
 
-  const tabs = [tabGaps, tabPlag];
+  const modeMap = {
+    gaps: { tab: tabGaps, panel: panelGaps, hash: "#gaps" },
+    plagiarism: { tab: tabPlag, panel: panelPlag, hash: "#originality" },
+    agent: { tab: tabAgent, panel: panelAgent, hash: "#agent" },
+  };
+  const modeOrder = ["gaps", "plagiarism", "agent"];
+  const tabs = [tabGaps, tabPlag, tabAgent];
   const tabIndicator = $(".tab-indicator");
 
   function positionTabIndicator(activeTab) {
@@ -205,34 +213,37 @@
     panel.classList.add("is-entering");
   }
 
+  function getActiveTabElement() {
+    return tabs.find((t) => t.getAttribute("aria-selected") === "true") || tabGaps;
+  }
+
   function switchTab(mode, focusTab = false, animate = true) {
-    const isGaps = mode === "gaps";
-    const activeTab = isGaps ? tabGaps : tabPlag;
-    const activePanel = isGaps ? panelGaps : panelPlag;
-    tabGaps.setAttribute("aria-selected", String(isGaps));
-    tabGaps.tabIndex = isGaps ? 0 : -1;
-    tabPlag.setAttribute("aria-selected", String(!isGaps));
-    tabPlag.tabIndex = isGaps ? -1 : 0;
-    panelGaps.hidden = !isGaps;
-    panelPlag.hidden = isGaps;
-    positionTabIndicator(activeTab);
-    if (animate) triggerPanelEnter(activePanel);
-    const targetHash = isGaps ? "#gaps" : "#originality";
-    if (window.location.hash !== targetHash) {
-      history.replaceState(null, "", targetHash);
+    const chosenMode = modeMap[mode] ? mode : "gaps";
+    const activeEntry = modeMap[chosenMode];
+    for (const key of modeOrder) {
+      const entry = modeMap[key];
+      const isSelected = key === chosenMode;
+      entry.tab.setAttribute("aria-selected", String(isSelected));
+      entry.tab.tabIndex = isSelected ? 0 : -1;
+      entry.panel.hidden = !isSelected;
+    }
+    positionTabIndicator(activeEntry.tab);
+    if (animate) triggerPanelEnter(activeEntry.panel);
+    if (window.location.hash !== activeEntry.hash) {
+      history.replaceState(null, "", activeEntry.hash);
     }
     if (focusTab) {
-      activeTab.focus();
+      activeEntry.tab.focus();
     }
   }
 
   window.addEventListener("resize", () => {
-    const current = tabGaps.getAttribute("aria-selected") === "true" ? tabGaps : tabPlag;
-    positionTabIndicator(current);
+    positionTabIndicator(getActiveTabElement());
   });
 
   tabGaps.addEventListener("click", () => switchTab("gaps"));
   tabPlag.addEventListener("click", () => switchTab("plagiarism"));
+  tabAgent.addEventListener("click", () => switchTab("agent"));
 
   tabs.forEach((tab, idx) => {
     tab.addEventListener("keydown", (e) => {
@@ -243,14 +254,16 @@
       else if (e.key === "End") nextIdx = tabs.length - 1;
       if (nextIdx !== null) {
         e.preventDefault();
-        switchTab(nextIdx === 0 ? "gaps" : "plagiarism", true);
+        switchTab(modeOrder[nextIdx], true);
       }
     });
   });
 
   window.addEventListener("hashchange", () => {
     const hash = window.location.hash;
-    if (hash === "#originality" || hash.startsWith("#plag-")) {
+    if (hash === "#agent") {
+      switchTab("agent", false, false);
+    } else if (hash === "#originality" || hash.startsWith("#plag-")) {
       switchTab("plagiarism", false, false);
     } else if (hash === "#gaps" || hash.startsWith("#gaps-")) {
       switchTab("gaps", false, false);
@@ -258,14 +271,19 @@
   });
 
   const initialHash = window.location.hash;
-  const startInPlag = initialHash === "#originality" || initialHash.startsWith("#plag-");
-  switchTab(startInPlag ? "plagiarism" : "gaps", false, false);
+  const startMode =
+    initialHash === "#agent"
+      ? "agent"
+      : initialHash === "#originality" || initialHash.startsWith("#plag-")
+      ? "plagiarism"
+      : "gaps";
+  switchTab(startMode, false, false);
   requestAnimationFrame(() => {
-    positionTabIndicator(tabGaps.getAttribute("aria-selected") === "true" ? tabGaps : tabPlag);
+    positionTabIndicator(getActiveTabElement());
   });
   if (document.fonts?.ready) {
     document.fonts.ready.then(() => {
-      positionTabIndicator(tabGaps.getAttribute("aria-selected") === "true" ? tabGaps : tabPlag);
+      positionTabIndicator(getActiveTabElement());
     });
   }
 
@@ -1284,6 +1302,522 @@
 
   $("#plag-form").addEventListener("submit", runPlagSubmit);
   $("#plag-retry").addEventListener("click", () => runPlagSubmit());
+
+  // ==================== AUTONOMOUS AGENT WORKFLOW (SSE) ====================
+  const AGENT_SESSION_KEY = "folio-agent-session-id";
+  let agentSessionId = "";
+  try {
+    agentSessionId = sessionStorage.getItem(AGENT_SESSION_KEY) || "";
+  } catch {
+    agentSessionId = "";
+  }
+
+  let agentAttachedFile = null;
+  let agentUploadedOnce = false;
+  let agentAbortController = null;
+
+  const agentInput = $("#agent-input");
+  const agentForm = $("#agent-form");
+  const agentSubmit = $("#agent-submit");
+  const agentStop = $("#agent-stop");
+  const agentThread = $("#agent-thread");
+  const agentEmpty = $("#agent-empty");
+  const agentFileInput = $("#agent-file");
+  const agentAttachBtn = $("#agent-attach-btn");
+  const agentFileRow = $("#agent-file-row");
+  const agentFileBadge = $("#agent-file-badge");
+  const agentFileName = $("#agent-file-name");
+  const agentFileClear = $("#agent-file-clear");
+
+  function updateAgentSessionCard({ sessionId, papersCount, draftFilename, draftChunks } = {}) {
+    if (sessionId !== undefined) {
+      agentSessionId = sessionId || "";
+      try {
+        if (agentSessionId) sessionStorage.setItem(AGENT_SESSION_KEY, agentSessionId);
+        else sessionStorage.removeItem(AGENT_SESSION_KEY);
+      } catch {}
+      $("#agent-session-id").textContent = agentSessionId || "Not started";
+    }
+    if (typeof papersCount === "number") {
+      $("#agent-papers-count").textContent = intFmt.format(papersCount);
+    }
+    if (draftFilename !== undefined) {
+      if (draftFilename) {
+        const chunkNote = typeof draftChunks === "number" && draftChunks > 0 ? ` (${draftChunks})` : "";
+        $("#agent-draft-status").textContent = `${draftFilename}${chunkNote}`;
+      } else {
+        $("#agent-draft-status").textContent = "None";
+      }
+    }
+  }
+
+  function setAgentAttachedFile(file) {
+    agentAttachedFile = file || null;
+    agentUploadedOnce = false;
+    if (agentAttachedFile) {
+      agentFileBadge.textContent = getFileExtLabel(agentAttachedFile.name);
+      agentFileName.textContent = `${agentAttachedFile.name} (${formatBytes(agentAttachedFile.size)})`;
+      agentFileRow.hidden = false;
+    } else {
+      agentFileInput.value = "";
+      agentFileRow.hidden = true;
+      agentFileName.textContent = "";
+    }
+  }
+
+  agentAttachBtn.addEventListener("click", () => agentFileInput.click());
+  agentFileInput.addEventListener("change", () => {
+    if (agentFileInput.files?.[0]) setAgentAttachedFile(agentFileInput.files[0]);
+  });
+  agentFileClear.addEventListener("click", () => setAgentAttachedFile(null));
+
+  $$(".agent-sample-chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      agentInput.value = btn.dataset.prompt || "";
+      clearInlineError("agent-input-error");
+      agentInput.focus();
+    });
+  });
+
+  $("#agent-new-session").addEventListener("click", async () => {
+    if (agentAbortController) {
+      agentAbortController.abort();
+      agentAbortController = null;
+    }
+    const oldId = agentSessionId;
+    updateAgentSessionCard({ sessionId: "", papersCount: 0, draftFilename: null });
+    setAgentAttachedFile(null);
+    agentThread.innerHTML = "";
+    agentThread.hidden = true;
+    agentEmpty.hidden = false;
+    if (oldId) {
+      try {
+        await fetch(`/agent/sessions/${encodeURIComponent(oldId)}`, { method: "DELETE" });
+      } catch {}
+    }
+    showToast("Started a fresh agent session");
+  });
+
+  function appendInlineMarkdown(parent, text) {
+    const tokenRe = /(\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|`([^`]+)`|\*\*([^*]+)\*\*|(https?:\/\/[^\s<>()]+))/g;
+    let last = 0;
+    let m;
+    while ((m = tokenRe.exec(text)) !== null) {
+      if (m.index > last) {
+        parent.appendChild(document.createTextNode(text.slice(last, m.index)));
+      }
+      if (m[2] && m[3]) {
+        const href = safeUrl(m[3]);
+        if (href) {
+          parent.appendChild(
+            el("a", { href, target: "_blank", rel: "noopener noreferrer", text: m[2] })
+          );
+        } else {
+          parent.appendChild(document.createTextNode(m[0]));
+        }
+      } else if (m[4]) {
+        parent.appendChild(el("code", { text: m[4] }));
+      } else if (m[5]) {
+        parent.appendChild(el("strong", { text: m[5] }));
+      } else if (m[6]) {
+        const cleanUrl = m[6].replace(/[.,;:!?)]+$/, "");
+        const trailing = m[6].slice(cleanUrl.length);
+        const href = safeUrl(cleanUrl);
+        if (href) {
+          parent.appendChild(
+            el("a", { href, target: "_blank", rel: "noopener noreferrer", text: cleanUrl })
+          );
+          if (trailing) parent.appendChild(document.createTextNode(trailing));
+        } else {
+          parent.appendChild(document.createTextNode(m[0]));
+        }
+      }
+      last = tokenRe.lastIndex;
+    }
+    if (last < text.length) {
+      parent.appendChild(document.createTextNode(text.slice(last)));
+    }
+  }
+
+  function renderSafeMarkdown(container, mdText) {
+    container.innerHTML = "";
+    const lines = String(mdText || "").replace(/\r\n/g, "\n").split("\n");
+    let listEl = null;
+    let listType = null;
+    let paraLines = [];
+
+    const flushPara = () => {
+      if (!paraLines.length) return;
+      const p = el("p");
+      appendInlineMarkdown(p, paraLines.join(" "));
+      container.appendChild(p);
+      paraLines = [];
+    };
+
+    const flushList = () => {
+      if (listEl) {
+        container.appendChild(listEl);
+        listEl = null;
+        listType = null;
+      }
+    };
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) {
+        flushPara();
+        flushList();
+        continue;
+      }
+
+      const headingMatch = line.match(/^(#{1,4})\s+(.+)$/);
+      if (headingMatch) {
+        flushPara();
+        flushList();
+        const level = Math.min(4, Math.max(2, headingMatch[1].length + 1));
+        const h = el(`h${level}`);
+        appendInlineMarkdown(h, headingMatch[2]);
+        container.appendChild(h);
+        continue;
+      }
+
+      const ulMatch = line.match(/^[-*]\s+(.+)$/);
+      if (ulMatch) {
+        flushPara();
+        if (listType !== "ul") {
+          flushList();
+          listType = "ul";
+          listEl = el("ul");
+        }
+        const li = el("li");
+        appendInlineMarkdown(li, ulMatch[1]);
+        listEl.appendChild(li);
+        continue;
+      }
+
+      const olMatch = line.match(/^\d+\.\s+(.+)$/);
+      if (olMatch) {
+        flushPara();
+        if (listType !== "ol") {
+          flushList();
+          listType = "ol";
+          listEl = el("ol");
+        }
+        const li = el("li");
+        appendInlineMarkdown(li, olMatch[1]);
+        listEl.appendChild(li);
+        continue;
+      }
+
+      flushList();
+      paraLines.push(line);
+    }
+
+    flushPara();
+    flushList();
+  }
+
+  function formatToolLabel(name, args) {
+    const a = args || {};
+    switch (name) {
+      case "search_literature":
+        return `Search ${a.source || "OpenAlex + arXiv"}: "${a.query || ""}" (${a.year_from || 2022}+)`;
+      case "rerank_stored_papers":
+        return `Rank stored papers for "${a.topic || ""}"`;
+      case "read_paper_limitations":
+        return `Read PDF limitations: ${shortDoiLabel(a.paper_key_or_doi || "")}`;
+      case "inspect_draft_info":
+        return "Inspect attached manuscript chunks";
+      case "scan_draft_lexical":
+        return "Scan draft for exact/patchwork overlap (MinHash LSH)";
+      case "scan_draft_semantic":
+        return "Scan draft for semantic paraphrase (embeddings + judge)";
+      case "verify_report_citations":
+        return `Verify ${(a.dois || []).length} cited DOI(s) against session memory`;
+      default:
+        return name;
+    }
+  }
+
+  function formatToolResultSummary(name, result) {
+    if (!result || result.ok === false) {
+      return result?.error || "Tool returned an error.";
+    }
+    switch (name) {
+      case "search_literature":
+        return `Retrieved ${result.returned_count ?? 0} papers (+${result.added_count ?? 0} new, ${result.total_stored_papers ?? 0} total in session).`;
+      case "rerank_stored_papers":
+        return `Ranked ${result.ranked_count ?? 0} relevant papers from ${result.total_stored_papers ?? 0} stored.`;
+      case "read_paper_limitations":
+        return `Extracted limitations excerpt from "${result.title || "paper"}"${result.cached ? " (cached)" : ""}.`;
+      case "inspect_draft_info":
+        return `Loaded "${result.filename || "draft"}" (${result.total_chunks ?? 0} chunks).`;
+      case "scan_draft_lexical":
+        return `Scanned ${result.chunks_scanned ?? 0} chunks against ${result.reference_papers_checked ?? 0} papers: ${result.matches_count ?? 0} lexical match(es).`;
+      case "scan_draft_semantic":
+        return `Scanned ${result.chunks_scanned ?? 0} chunks: ${result.confirmed_paraphrases_count ?? 0} paraphrase(s), ${result.related_citations_count ?? 0} related citation(s).`;
+      case "verify_report_citations":
+        return result.all_valid
+          ? `All ${result.verified_dois?.length ?? 0} cited DOI(s) verified.`
+          : `Verified ${result.verified_dois?.length ?? 0}; ${result.invalid_dois?.length ?? 0} invalid DOI(s) flagged.`;
+      default:
+        return "Completed.";
+    }
+  }
+
+  function appendUserTurnCard(messageText, attachedName) {
+    agentEmpty.hidden = true;
+    agentThread.hidden = false;
+    const card = el("article", { class: "agent-msg agent-msg-user" }, [
+      el("div", { class: "agent-msg-head" }, [
+        el("span", { class: "agent-role-label", text: "You" }),
+        attachedName ? el("span", { class: "agent-model-pill", text: `Draft: ${attachedName}` }) : null,
+      ]),
+      el("p", { class: "agent-user-text", text: messageText }),
+    ]);
+    agentThread.appendChild(card);
+    card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  function createAssistantTurnCard() {
+    const modelPill = el("span", { class: "agent-model-pill", text: "Starting…" });
+    const spinner = el("span", { class: "spinner", "aria-hidden": "true" });
+    const statusText = el("span", { text: "Connecting to agent stream…" });
+    const statusRow = el("div", { class: "agent-status-row" }, [spinner, statusText]);
+    const traceList = el("ul", { class: "agent-trace-list", hidden: true });
+    const replyBody = el("div", { class: "agent-reply-body", hidden: true });
+    const footer = el("div", { class: "agent-reply-footer", hidden: true });
+
+    const card = el("article", { class: "agent-msg" }, [
+      el("div", { class: "agent-msg-head" }, [
+        el("span", { class: "agent-role-label", text: "Research Agent" }),
+        modelPill,
+      ]),
+      statusRow,
+      traceList,
+      replyBody,
+      footer,
+    ]);
+    agentThread.appendChild(card);
+    card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+
+    return { card, modelPill, statusRow, statusText, traceList, replyBody, footer };
+  }
+
+  async function runAgentSubmit(e) {
+    if (e) e.preventDefault();
+    clearInlineError("agent-input-error");
+
+    const message = agentInput.value.trim();
+    if (!message && !agentAttachedFile) {
+      setInlineError("agent-input-error", "Enter a prompt or attach a manuscript file first.");
+      agentInput.focus();
+      return;
+    }
+
+    const displayMessage = message || "Inspect the attached manuscript and check it for overlap and related citations.";
+    const sendFile = agentAttachedFile && !agentUploadedOnce ? agentAttachedFile : null;
+
+    appendUserTurnCard(displayMessage, sendFile ? sendFile.name : null);
+    agentInput.value = "";
+
+    const turnUi = createAssistantTurnCard();
+    const traceItemsById = new Map();
+    const traceItemsFallback = [];
+
+    agentAbortController = new AbortController();
+    agentSubmit.disabled = true;
+    agentSubmit.textContent = "Running…";
+    agentStop.hidden = false;
+
+    try {
+      let fetchOpts;
+      if (sendFile) {
+        const fd = new FormData();
+        if (agentSessionId) fd.append("session_id", agentSessionId);
+        fd.append("message", displayMessage);
+        fd.append("file", sendFile);
+        fetchOpts = { method: "POST", body: fd, signal: agentAbortController.signal };
+      } else {
+        fetchOpts = {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            session_id: agentSessionId || null,
+            message: displayMessage,
+          }),
+          signal: agentAbortController.signal,
+        };
+      }
+
+      const resp = await fetch("/agent/stream", fetchOpts);
+      if (!resp.ok || !resp.body) {
+        const detail = await extractErrorDetail(resp);
+        throw new Error(detail);
+      }
+      if (sendFile) agentUploadedOnce = true;
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      const handleSseEvent = (eventName, payload) => {
+        if (eventName === "session") {
+          updateAgentSessionCard({
+            sessionId: payload.session_id,
+            papersCount: payload.papers_count,
+            draftFilename: payload.draft_filename,
+            draftChunks: payload.draft_chunks,
+          });
+        } else if (eventName === "thinking") {
+          turnUi.modelPill.textContent = payload.model || "Gemini";
+          turnUi.statusText.textContent = `Step ${payload.step}/${payload.max_steps}: ${payload.message || "Thinking…"}`;
+        } else if (eventName === "tool_call") {
+          turnUi.traceList.hidden = false;
+          const badge = el("span", { class: "agent-trace-badge", text: "Running…" });
+          const detail = el("span", { class: "agent-trace-detail", text: `Step ${payload.step} · ${payload.name}` });
+          const li = el("li", { class: "agent-trace-item is-running" }, [
+            el("div", { class: "agent-trace-top" }, [
+              el("span", { class: "agent-trace-title", text: formatToolLabel(payload.name, payload.args) }),
+              badge,
+            ]),
+            detail,
+          ]);
+          li._badge = badge;
+          li._detail = detail;
+          turnUi.traceList.appendChild(li);
+          if (payload.id) traceItemsById.set(payload.id, li);
+          traceItemsFallback.push({ name: payload.name, li });
+          li.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        } else if (eventName === "tool_result") {
+          let li = payload.id ? traceItemsById.get(payload.id) : null;
+          if (!li) {
+            const match = [...traceItemsFallback].reverse().find((x) => x.name === payload.name && x.li.classList.contains("is-running"));
+            li = match?.li || null;
+          }
+          const ok = Boolean(payload.result?.ok);
+          if (li) {
+            li.classList.remove("is-running");
+            li.classList.add(ok ? "is-done" : "is-error");
+            li._badge.textContent = ok ? "Done" : payload.result?.cap_reached ? "Cap reached" : "Failed";
+            li._detail.textContent = formatToolResultSummary(payload.name, payload.result);
+          }
+          if (typeof payload.papers_count === "number") {
+            updateAgentSessionCard({ papersCount: payload.papers_count });
+          }
+        } else if (eventName === "final") {
+          updateAgentSessionCard({
+            sessionId: payload.session_id,
+            papersCount: payload.papers_count,
+            draftFilename: payload.draft_filename,
+          });
+          turnUi.statusRow.hidden = true;
+          turnUi.modelPill.textContent = payload.model || "Gemini";
+          turnUi.replyBody.hidden = false;
+          renderSafeMarkdown(turnUi.replyBody, payload.reply || "");
+
+          turnUi.footer.innerHTML = "";
+          const sources = Array.isArray(payload.sources) ? payload.sources.slice(0, 6) : [];
+          if (sources.length) {
+            turnUi.footer.appendChild(
+              el("div", { class: "agent-sources-row" }, [
+                el("span", { class: "query-caption", text: "Session sources:" }),
+                ...sources.map((s) =>
+                  safeUrl(s.doi)
+                    ? el("a", {
+                        class: "doi-pill",
+                        href: s.doi,
+                        target: "_blank",
+                        rel: "noopener noreferrer",
+                        text: shortDoiLabel(s.doi),
+                      })
+                    : el("span", { class: "query-chip", text: s.title || "Paper" })
+                ),
+              ])
+            );
+          }
+          turnUi.footer.appendChild(
+            el("button", {
+              type: "button",
+              class: "btn-secondary",
+              text: "Copy markdown",
+              onclick: (ev) => copyText(payload.reply || "", "Copied agent reply", ev.currentTarget),
+            })
+          );
+          turnUi.footer.hidden = false;
+          turnUi.card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        } else if (eventName === "error") {
+          turnUi.statusRow.hidden = true;
+          turnUi.replyBody.hidden = false;
+          turnUi.replyBody.appendChild(
+            el("div", { class: "error-banner" }, [
+              el("h2", { text: "Agent error" }),
+              el("p", { text: payload.detail || "Unknown error occurred." }),
+            ])
+          );
+        }
+      };
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        let sepIndex;
+        while ((sepIndex = buffer.indexOf("\n\n")) !== -1) {
+          const rawBlock = buffer.slice(0, sepIndex);
+          buffer = buffer.slice(sepIndex + 2);
+          if (!rawBlock.trim()) continue;
+
+          let eventName = "message";
+          const dataLines = [];
+          for (const line of rawBlock.split("\n")) {
+            if (line.startsWith("event:")) eventName = line.slice(6).trim();
+            else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+          }
+          if (dataLines.length) {
+            try {
+              handleSseEvent(eventName, JSON.parse(dataLines.join("\n")));
+            } catch {
+              // Ignore malformed partial frame
+            }
+          }
+        }
+      }
+    } catch (err) {
+      turnUi.statusRow.hidden = true;
+      turnUi.replyBody.hidden = false;
+      const isAbort = err.name === "AbortError";
+      turnUi.replyBody.appendChild(
+        el("div", { class: isAbort ? "all-clear-note" : "error-banner" }, [
+          el("p", {
+            text: isAbort
+              ? "Agent run stopped by user."
+              : `Stream failed: ${err.message}`,
+          }),
+        ])
+      );
+    } finally {
+      agentAbortController = null;
+      agentSubmit.disabled = false;
+      agentSubmit.textContent = "Run agent";
+      agentStop.hidden = true;
+    }
+  }
+
+  agentForm.addEventListener("submit", runAgentSubmit);
+  agentStop.addEventListener("click", () => {
+    if (agentAbortController) agentAbortController.abort();
+  });
+  agentInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      runAgentSubmit();
+    }
+  });
+  agentInput.addEventListener("input", () => clearInlineError("agent-input-error"));
+
+  updateAgentSessionCard({ sessionId: agentSessionId, papersCount: 0, draftFilename: null });
 
   // Initialize
   checkHealth();

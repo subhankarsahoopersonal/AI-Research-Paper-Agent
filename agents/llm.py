@@ -106,6 +106,66 @@ def generate_json(prompt: str, model: str = FAST_MODEL, retries_per_model: int =
     raise RuntimeError(f"All fallback models failed. Last error: {last_error}")
 
 
+def generate_content_with_retry(
+    contents: list[types.Content] | str,
+    model: str = FAST_MODEL,
+    system_instruction: str | None = None,
+    tools: list[types.Tool] | None = None,
+    temperature: float = 0.2,
+    retries_per_model: int = 2,
+) -> tuple[types.GenerateContentResponse, str]:
+    """Calls Gemini generate_content with 429 retry-delay parsing and model fallback."""
+    client = _get_client()
+    candidates = MODEL_FALLBACKS.get(model, [model])
+    last_error: Exception | None = None
+    attempts = max(1, retries_per_model)
+
+    config_kwargs: dict = {"temperature": temperature}
+    if system_instruction:
+        config_kwargs["system_instruction"] = system_instruction
+    if tools:
+        config_kwargs["tools"] = tools
+    config = types.GenerateContentConfig(**config_kwargs)
+
+    for candidate in candidates:
+        for attempt in range(attempts):
+            try:
+                resp = client.models.generate_content(
+                    model=candidate,
+                    contents=contents,
+                    config=config,
+                )
+                if not resp.candidates:
+                    raise ValueError(f"Empty candidate list from {candidate}")
+                return resp, candidate
+            except Exception as e:
+                last_error = e
+                if _is_daily_quota_error(e):
+                    logger.warning("%s hit daily quota (%s); trying next fallback.", candidate, e)
+                    break
+                if _is_transient_error(e):
+                    if attempt < attempts - 1:
+                        hint = _extract_retry_delay(e)
+                        sleep_sec = (
+                            min(hint + 1.5, 65.0)
+                            if hint is not None
+                            else (2 ** attempt) * 2 + random.uniform(0.3, 1.0)
+                        )
+                        logger.warning(
+                            "%s returned transient error (%s). Waiting %.1fs...",
+                            candidate,
+                            e,
+                            sleep_sec,
+                        )
+                        time.sleep(sleep_sec)
+                        continue
+                    logger.warning("%s still unavailable; falling back to next model.", candidate)
+                    break
+                raise
+
+    raise RuntimeError(f"All fallback models failed. Last error: {last_error}")
+
+
 def _extract_retry_delay(exc: Exception) -> float | None:
     """Extracts server-requested retry seconds from Gemini 429 error messages."""
     text = str(exc)
