@@ -119,10 +119,20 @@
             </div>
             <div class="field">
               <label for="gap-max">Papers to analyze</label>
-              <input id="gap-max" name="max_papers" type="number" inputmode="numeric" autocomplete="off" min="3" max="20" value="10" required aria-describedby="gap-params-error">
+              <input id="gap-max" name="max_papers" type="number" inputmode="numeric" autocomplete="off" min="3" max="25" value="15" required aria-describedby="gap-params-error">
             </div>
           </div>
           <p id="gap-params-error" class="field-error" role="alert" hidden></p>
+
+          <div class="field">
+            <span class="field-label" id="gap-pubs-label">Publishers</span>
+            <div class="publisher-row" role="group" aria-labelledby="gap-pubs-label">
+              <button type="button" class="pub-chip" data-pub="ieee" aria-pressed="true">IEEE</button>
+              <button type="button" class="pub-chip" data-pub="springer" aria-pressed="true">Springer</button>
+              <button type="button" class="pub-chip" data-pub="elsevier" aria-pressed="true">Elsevier</button>
+            </div>
+            <p class="field-hint">Selected publishers filter strictly via OpenAlex; deselect all for all sources + arXiv.</p>
+          </div>
 
           <button id="gaps-submit" class="btn-primary" type="submit">Find research gaps</button>
         </form>

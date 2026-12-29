@@ -400,10 +400,48 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
   gap: 6px;
 }
 
-.field label {
+.field label,
+.field-label {
   font-size: 0.9rem;
   font-weight: 600;
   color: var(--ink-navy);
+}
+
+.publisher-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pub-chip {
+  appearance: none;
+  border: 1px solid var(--rule-strong);
+  background: var(--surface-pure);
+  color: var(--ink-slate);
+  font: 500 0.86rem/1 var(--font-sans);
+  padding: 7px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease-out-expo),
+    background-color var(--dur-fast) var(--ease-out-expo),
+    color var(--dur-fast) var(--ease-out-expo),
+    transform var(--dur-press) var(--ease-out-expo);
+}
+
+.pub-chip:hover {
+  border-color: var(--academic-teal);
+  color: var(--ink-navy);
+}
+
+.pub-chip:active {
+  transform: scale(0.96);
+}
+
+.pub-chip[aria-pressed="true"] {
+  border-color: var(--academic-teal);
+  background: var(--academic-teal-soft);
+  color: var(--academic-teal);
+  font-weight: 600;
 }
 
 .field textarea,
@@ -1279,8 +1317,28 @@ html[data-theme="dark"] .theme-toggle .icon-sun {
 .matrix-year {
   color: var(--ink-muted);
   font-size: 0.84rem;
-  display: block;
-  margin-top: 2px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.pub-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 3px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  background: var(--surface-tint);
+  color: var(--ink-navy);
+  border: 1px solid var(--rule-frost);
+}
+
+.venue-text {
+  color: var(--ink-muted);
+  font-size: 0.84rem;
 }
 
 /* Sources List */

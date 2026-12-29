@@ -42,9 +42,10 @@ def serve_home():
 
 
 class GapRequest(BaseModel):
-    topic: str = Field(..., min_length=5, example="Federated learning for edge IoT anomaly detection")
+    topic: str = Field(..., min_length=5, examples=["Federated learning for edge IoT anomaly detection"])
     year_from: int = Field(default=2022, ge=2000, le=2026)
-    max_papers: int = Field(default=10, ge=3, le=20)
+    max_papers: int = Field(default=15, ge=3, le=25)
+    publishers: list[str] = Field(default=["ieee", "springer", "elsevier"])
 
 
 @app.get("/health")
@@ -55,7 +56,12 @@ def health():
 @app.post("/find-gaps")
 async def find_gaps(req: GapRequest):
     try:
-        return await run_gap_finder(req.topic, year_from=req.year_from, max_papers=req.max_papers)
+        return await run_gap_finder(
+            req.topic,
+            year_from=req.year_from,
+            max_papers=req.max_papers,
+            publishers=req.publishers,
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

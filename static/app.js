@@ -366,7 +366,13 @@
               if (item.params) {
                 $("#gap-topic").value = item.params.topic || "";
                 $("#gap-year").value = String(item.params.year_from ?? 2022);
-                $("#gap-max").value = String(item.params.max_papers ?? 10);
+                $("#gap-max").value = String(item.params.max_papers ?? 15);
+                if (Array.isArray(item.params.publishers)) {
+                  const set = new Set(item.params.publishers);
+                  $$(".pub-chip").forEach((chip) => {
+                    chip.setAttribute("aria-pressed", String(set.has(chip.dataset.pub)));
+                  });
+                }
               }
               renderGapResults(item.data);
             } else {
@@ -451,6 +457,20 @@
   }
 
   // ==================== RESEARCH GAPS WORKFLOW ====================
+  $$(".pub-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      const pressed = chip.getAttribute("aria-pressed") === "true";
+      chip.setAttribute("aria-pressed", String(!pressed));
+    });
+  });
+
+  function getSelectedPublishers() {
+    return $$(".pub-chip")
+      .filter((chip) => chip.getAttribute("aria-pressed") === "true")
+      .map((chip) => chip.dataset.pub)
+      .filter(Boolean);
+  }
+
   $$(".sample-chip").forEach((btn) => {
     btn.addEventListener("click", () => {
       const topicEl = $("#gap-topic");
@@ -672,6 +692,11 @@
     container.appendChild(gapSection);
 
     // Comparison matrix
+    const sourceByDoi = new Map();
+    for (const s of sources) {
+      if (s.doi) sourceByDoi.set(s.doi.trim().toLowerCase(), s);
+    }
+
     if (matrix.length) {
       const tbody = el("tbody");
       for (const row of matrix) {
@@ -689,8 +714,17 @@
         } else {
           titleCell.appendChild(el("span", { text: row.title || "Untitled paper" }));
         }
-        if (row.year) {
-          titleCell.appendChild(el("span", { class: "matrix-year", text: String(row.year) }));
+        const srcInfo = row.doi ? sourceByDoi.get(row.doi.trim().toLowerCase()) : null;
+        const pubLabel = srcInfo?.publisher;
+        const venueLabel = srcInfo?.venue;
+        if (row.year || pubLabel || venueLabel) {
+          titleCell.appendChild(
+            el("div", { class: "matrix-year" }, [
+              row.year ? el("span", { text: String(row.year) }) : null,
+              pubLabel ? el("span", { class: "pub-badge", text: pubLabel }) : null,
+              venueLabel ? el("span", { class: "venue-text", text: venueLabel }) : null,
+            ])
+          );
         }
 
         tbody.appendChild(
@@ -752,12 +786,21 @@
           );
         }
 
+        const metaParts = [];
+        if (s.publisher) {
+          metaParts.push(el("span", { class: "pub-badge", text: s.publisher }));
+        }
+        if (s.venue) {
+          metaParts.push(el("span", { class: "venue-text", text: s.venue }));
+        }
+        links.forEach((lnk) => metaParts.push(lnk));
+
         list.appendChild(
           el("li", { class: "source-item" }, [
             el("span", { class: "source-num", text: `${idx + 1}.` }),
             el("div", {}, [
               el("div", { class: "source-title", text: s.title || "Untitled" }),
-              links.length ? el("div", { class: "source-meta" }, links) : null,
+              metaParts.length ? el("div", { class: "source-meta" }, metaParts) : null,
             ]),
             el("span", { class: "source-year", text: s.year ? String(s.year) : "n.d." }),
           ])
@@ -812,6 +855,7 @@
     const maxRaw = $("#gap-max").value.trim();
     const yearFrom = Number(yearRaw);
     const maxPapers = Number(maxRaw);
+    const publishers = getSelectedPublishers();
 
     let firstInvalid = null;
     if (topic.length < 5) {
@@ -821,8 +865,8 @@
     if (!yearRaw || !Number.isInteger(yearFrom) || yearFrom < 2000 || yearFrom > 2026) {
       setInlineError("gap-params-error", "Published from must be a whole year between 2000 and 2026.");
       if (!firstInvalid) firstInvalid = $("#gap-year");
-    } else if (!maxRaw || !Number.isInteger(maxPapers) || maxPapers < 3 || maxPapers > 20) {
-      setInlineError("gap-params-error", "Papers to analyze must be a whole number between 3 and 20.");
+    } else if (!maxRaw || !Number.isInteger(maxPapers) || maxPapers < 3 || maxPapers > 25) {
+      setInlineError("gap-params-error", "Papers to analyze must be a whole number between 3 and 25.");
       if (!firstInvalid) firstInvalid = $("#gap-max");
     }
     if (firstInvalid) {
@@ -836,7 +880,9 @@
     setDeskState("gaps", "loading");
     const stopStepper = startStageStepper("gaps-stages", "gaps-stage", [
       "Expanding your topic into focused academic queries…",
-      "Searching OpenAlex and arXiv for relevant studies…",
+      publishers.length
+        ? `Searching OpenAlex (${publishers.map((p) => (p === "ieee" ? "IEEE" : p[0].toUpperCase() + p.slice(1))).join(", ")})…`
+        : "Searching OpenAlex and arXiv for relevant studies…",
       "Ranking candidates by semantic relevance to your topic…",
       "Reading limitations from open-access PDFs…",
       "Synthesizing gaps and verifying every cited DOI…",
@@ -850,6 +896,7 @@
           topic,
           year_from: yearFrom,
           max_papers: maxPapers,
+          publishers,
         }),
       });
       if (!resp.ok) {
@@ -860,11 +907,11 @@
       if (!data.error) {
         const gapCount = data.report?.research_gaps?.length ?? 0;
         addHistoryEntry("gaps", {
-          id: `${topic.toLowerCase()}::${yearFrom}::${maxPapers}`,
+          id: `${topic.toLowerCase()}::${yearFrom}::${maxPapers}::${publishers.join(",")}`,
           title: topic,
           subtitle: `${intFmt.format(gapCount)} ${gapCount === 1 ? "gap" : "gaps"}`,
           savedAt: Date.now(),
-          params: { topic, year_from: yearFrom, max_papers: maxPapers },
+          params: { topic, year_from: yearFrom, max_papers: maxPapers, publishers },
           data,
         });
       }

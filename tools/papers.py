@@ -47,13 +47,85 @@ def reconstruct_abstract(inverted_index: dict | None) -> str:
     return " ".join(word for _, word in pairs)
 
 
-async def search_openalex(query: str, year_from: int = 2022, limit: int = 10) -> list[dict]:
+PUBLISHER_IDS: dict[str, list[str]] = {
+    "ieee": ["P4310319808"],
+    "springer": ["P4310319965", "P4310319900"],
+    "elsevier": ["P4310320990"],
+}
+
+PUBLISHER_DOI_PREFIXES: dict[str, tuple[str, ...]] = {
+    "ieee": ("10.1109/",),
+    "springer": ("10.1007/", "10.1038/", "10.1186/", "10.1057/"),
+    "elsevier": ("10.1016/",),
+}
+
+
+def _detect_publisher(work: dict) -> str | None:
+    primary_source = (work.get("primary_location") or {}).get("source") or {}
+    lineage = {
+        str(org).rsplit("/", 1)[-1]
+        for org in (primary_source.get("host_organization_lineage") or [])
+    }
+    for pub_key, ids in PUBLISHER_IDS.items():
+        if lineage.intersection(ids):
+            return pub_key.upper() if pub_key == "ieee" else pub_key.capitalize()
+
+    # Fallback check by canonical DOI prefix
+    doi = (work.get("doi") or "").lower()
+    for pub_key, prefixes in PUBLISHER_DOI_PREFIXES.items():
+        if any(p in doi for p in prefixes):
+            return pub_key.upper() if pub_key == "ieee" else pub_key.capitalize()
+    return None
+
+
+def _pick_best_pdf_url(work: dict) -> str | None:
+    """Prefer legal green/gold OA PDFs (e.g., repository copies) over paywalled publisher pages."""
+    best_oa = work.get("best_oa_location") or {}
+    if best_oa.get("pdf_url"):
+        return best_oa["pdf_url"]
+
+    for loc in work.get("locations") or []:
+        if loc.get("is_oa") and loc.get("pdf_url"):
+            return loc["pdf_url"]
+
+    primary = work.get("primary_location") or {}
+    if primary.get("pdf_url"):
+        return primary["pdf_url"]
+    return (work.get("open_access") or {}).get("oa_url")
+
+
+async def search_openalex(
+    query: str,
+    year_from: int = 2022,
+    limit: int = 10,
+    publishers: list[str] | None = None,
+) -> list[dict]:
     if not query or not query.strip() or limit <= 0:
         return []
+
+    filters = [
+        f"from_publication_date:{year_from}-01-01",
+        "has_abstract:true",
+        "type:article|conference-paper|review",  # Skip raw datasets, errata, and editorials
+    ]
+
+    allowed_pubs: set[str] = set()
+    if publishers:
+        org_ids: list[str] = []
+        for p in publishers:
+            key = p.strip().lower()
+            if key in PUBLISHER_IDS:
+                allowed_pubs.add(key)
+                org_ids.extend(PUBLISHER_IDS[key])
+        if org_ids:
+            filters.append(
+                f"primary_location.source.host_organization_lineage:{'|'.join(org_ids)}"
+            )
+
     url = "https://api.openalex.org/works"
     params = {
         "search.title_abstract_keywords": query.strip(),
-        "filter": f"from_publication_date:{year_from}-01-01,has_abstract:true",
+        "filter": ",".join(filters),
         "per_page": min(max(limit, 1), 100),
         # Omit sort so OpenAlex uses default relevance_score:desc
     }
@@ -61,7 +133,7 @@ async def search_openalex(query: str, year_from: int = 2022, limit: int = 10) ->
     if api_key:
         params["api_key"] = api_key
 
-    headers = {"User-Agent": "ResearchGapAgent/0.1"}
+    headers = {"User-Agent": "FolioResearchAgent/0.2"}
     async with httpx.AsyncClient(timeout=20.0, headers=headers) as client:
         resp = await client.get(url, params=params)
         resp.raise_for_status()
@@ -69,16 +141,21 @@ async def search_openalex(query: str, year_from: int = 2022, limit: int = 10) ->
 
     papers = []
     for w in results:
-        oa = w.get("open_access") or {}
-        primary_loc = w.get("primary_location") or {}
-        pdf_url = primary_loc.get("pdf_url") or oa.get("oa_url")
+        pub_name = _detect_publisher(w)
+        # Hard guard: drop any misindexed record outside requested publishers
+        if allowed_pubs and (not pub_name or pub_name.lower() not in allowed_pubs):
+            continue
+
+        primary_source = (w.get("primary_location") or {}).get("source") or {}
         papers.append({
             "doi": _normalize_doi(w.get("doi")) or w.get("id"),
             "title": (w.get("title") or "Untitled").strip(),
             "year": w.get("publication_year"),
             "citations": w.get("cited_by_count") or 0,
+            "publisher": pub_name or "Other",
+            "venue": primary_source.get("display_name") or "",
             "abstract": reconstruct_abstract(w.get("abstract_inverted_index")),
-            "pdf_url": pdf_url,
+            "pdf_url": _pick_best_pdf_url(w),
             "source": "openalex",
         })
     return papers

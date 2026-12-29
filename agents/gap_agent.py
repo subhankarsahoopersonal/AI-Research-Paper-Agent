@@ -11,6 +11,8 @@ from tools.papers import canonical_paper_key, fetch_pdf_limitations, search_arxi
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_PUBLISHERS = ["ieee", "springer", "elsevier"]
+
 
 async def _rerank_by_relevance(
     topic: str,
@@ -51,11 +53,21 @@ async def _rerank_by_relevance(
     return selected
 
 
-async def run_gap_finder(topic: str, year_from: int = 2022, max_papers: int = 12) -> dict:
+async def run_gap_finder(
+    topic: str,
+    year_from: int = 2022,
+    max_papers: int = 15,
+    publishers: list[str] | None = None,
+) -> dict:
     topic = (topic or "").strip()
     if not topic:
         return {"error": "Research topic cannot be empty."}
     max_papers = max(1, max_papers)
+    active_publishers = [
+        p.strip().lower()
+        for p in (publishers if publishers is not None else DEFAULT_PUBLISHERS)
+        if isinstance(p, str) and p.strip()
+    ]
 
     # 1. PLAN: Expand the user's topic into 3 focused academic search queries
     plan_prompt = f"""
@@ -80,12 +92,22 @@ async def run_gap_finder(topic: str, year_from: int = 2022, max_papers: int = 12
     papers: list[dict] = []
 
     for q in queries:
-        oa_results, ax_results = await asyncio.gather(
-            search_openalex(q, year_from=year_from, limit=6),
-            search_arxiv(q, limit=4, year_from=year_from),
-            return_exceptions=True,
-        )
-        for source_name, batch in (("OpenAlex", oa_results), ("arXiv", ax_results)):
+        if active_publishers:
+            # Strict publisher mode: OpenAlex only, higher per-query limit to compensate for skipping arXiv
+            oa_results = await asyncio.gather(
+                search_openalex(q, year_from=year_from, limit=12, publishers=active_publishers),
+                return_exceptions=True,
+            )
+            batches = (("OpenAlex", oa_results[0]),)
+        else:
+            oa_results, ax_results = await asyncio.gather(
+                search_openalex(q, year_from=year_from, limit=8),
+                search_arxiv(q, limit=5, year_from=year_from),
+                return_exceptions=True,
+            )
+            batches = (("OpenAlex", oa_results), ("arXiv", ax_results))
+
+        for source_name, batch in batches:
             if isinstance(batch, Exception):
                 logger.warning("%s search failed for query %r: %s", source_name, q, batch)
                 continue
@@ -212,11 +234,19 @@ async def run_gap_finder(topic: str, year_from: int = 2022, max_papers: int = 12
     return {
         "topic": topic,
         "queries_used": queries,
+        "publishers_used": active_publishers,
         "papers_analyzed": len(selected),
         "dropped_hallucinated_citations": dropped_citations,
         "report": raw_report,
         "sources": [
-            {"doi": p["doi"], "title": p["title"], "year": p["year"], "pdf_url": p["pdf_url"]}
+            {
+                "doi": p["doi"],
+                "title": p["title"],
+                "year": p["year"],
+                "publisher": p.get("publisher") or ("arXiv" if p.get("source") == "arxiv" else "Other"),
+                "venue": p.get("venue", ""),
+                "pdf_url": p["pdf_url"],
+            }
             for p in selected
         ],
     }
