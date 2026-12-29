@@ -1,9 +1,10 @@
 import json
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.datastructures import UploadFile as StarletteUploadFile
@@ -11,6 +12,13 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 from agents.gap_agent import run_gap_finder
 from agents.orchestrator import run_agent_turn, stream_agent_turn
 from agents.plagiarism import run_plagiarism_check, split_into_chunks
+from agents.remediate import (
+    build_clean_text,
+    export_clean_document,
+    prepare_scan_document,
+    remediate_scan,
+    scan_store,
+)
 from agents.state import create_default_session_store
 from tools.papers import extract_uploaded_draft
 
@@ -66,12 +74,79 @@ async def find_gaps(req: GapRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+class RemediateRequest(BaseModel):
+    scan_id: str = Field(..., min_length=4)
+    intensity: Literal["balanced", "deep"] = "balanced"
+    chunk_indices: list[int] | None = None
+
+
+class ExportCleanRequest(BaseModel):
+    scan_id: str = Field(..., min_length=4)
+    edits: dict[int, str] = Field(default_factory=dict)
+    export_format: Literal["docx", "txt", "md", "text"] = "docx"
+
+
 @app.post("/check-plagiarism")
 async def check_plagiarism(file: UploadFile = File(...)):
     try:
         file_bytes = await file.read()
-        draft_text = extract_uploaded_draft(file.filename or "draft.txt", file_bytes)
-        return await run_plagiarism_check(draft_text)
+        filename = file.filename or "draft.txt"
+        scan = prepare_scan_document(filename, file_bytes)
+        result = await run_plagiarism_check(scan.body_text)
+        if not result.get("error"):
+            scan.scan_result = result
+            await scan_store.put(scan)
+            result["scan_id"] = scan.scan_id
+            result["source_format"] = scan.ext.lstrip(".")
+        return result
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/remediate-plagiarism")
+async def remediate_plagiarism(req: RemediateRequest):
+    scan = await scan_store.get(req.scan_id)
+    if not scan:
+        raise HTTPException(
+            status_code=404,
+            detail="Scan session expired or not found. Please re-run Originality check on your file.",
+        )
+    try:
+        return await remediate_scan(
+            scan,
+            intensity=req.intensity,
+            chunk_indices=req.chunk_indices,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/export-clean-document")
+async def export_clean(req: ExportCleanRequest):
+    scan = await scan_store.get(req.scan_id)
+    if not scan:
+        raise HTTPException(
+            status_code=404,
+            detail="Scan session expired or not found. Please re-run Originality check on your file.",
+        )
+    try:
+        if req.export_format == "text":
+            return {"clean_text": build_clean_text(scan, req.edits)}
+        out_bytes, media_type, dl_name = export_clean_document(
+            scan,
+            req.edits,
+            export_format=req.export_format,
+        )
+        safe_name = dl_name.replace('"', "").replace("\n", "").replace("\r", "")
+        return Response(
+            content=out_bytes,
+            media_type=media_type,
+            headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:

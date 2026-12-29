@@ -1099,7 +1099,7 @@
     return p;
   }
 
-  function buildMatchCard(item, variant, staggerIdx = 0) {
+  function buildMatchCard(item, variant, staggerIdx = 0, options = {}) {
     const isExact = variant === "exact";
     const isPara = variant === "para";
     const typeClass = isExact ? "type-exact" : isPara ? "type-para" : "type-related";
@@ -1113,6 +1113,7 @@
 
     const draftText = item.draft_excerpt || "";
     const matchedText = item.matched_excerpt || "";
+    const canFixSingle = (isExact || isPara) && options.scanId && typeof options.onFixChunk === "function";
 
     return el("article", { class: `match-entry ${typeClass}`, style: `--stagger:${Math.min(staggerIdx, 5)}` }, [
       el("div", { class: "match-head" }, [
@@ -1120,7 +1121,17 @@
           el("span", { class: "match-chunk-label", text: `Passage ${(item.chunk_index ?? 0) + 1}` }),
           el("span", { class: badgeClass, text: badgeText }),
         ]),
-        el("span", { class: "match-score", text: simPct }),
+        el("div", { class: "match-head-right" }, [
+          el("span", { class: "match-score", text: simPct }),
+          canFixSingle
+            ? el("button", {
+                type: "button",
+                class: "btn-secondary btn-chunk-fix",
+                text: "Fix just this chunk",
+                onclick: (e) => options.onFixChunk(item.chunk_index, e.currentTarget),
+              })
+            : null,
+        ]),
       ]),
       el("div", { class: "compare-grid" }, [
         el("div", { class: "compare-col" }, [
@@ -1154,6 +1165,282 @@
     ]);
   }
 
+  // Active remediation state per scan
+  let currentPlagState = {
+    scanId: null,
+    sourceFormat: "txt",
+    intensity: "balanced",
+    revisions: new Map(), // chunk_index -> { ...rev, keepOriginal: false }
+  };
+
+  function collectApprovedEdits() {
+    const edits = {};
+    for (const [idx, rev] of currentPlagState.revisions.entries()) {
+      if (!rev.keepOriginal && typeof rev.revised_text === "string" && rev.revised_text.trim()) {
+        edits[idx] = rev.revised_text.trim();
+      }
+    }
+    return edits;
+  }
+
+  async function downloadCleanDocument(exportFormat, triggerBtn) {
+    if (!currentPlagState.scanId) return;
+    const origText = triggerBtn.textContent;
+    triggerBtn.disabled = true;
+    triggerBtn.textContent = "Preparing…";
+    try {
+      const resp = await fetch("/export-clean-document", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scan_id: currentPlagState.scanId,
+          edits: collectApprovedEdits(),
+          export_format: exportFormat,
+        }),
+      });
+      if (!resp.ok) throw new Error(await extractErrorDetail(resp));
+
+      if (exportFormat === "text") {
+        const payload = await resp.json();
+        await copyText(payload.clean_text || "", "Copied full clean manuscript", triggerBtn);
+        return;
+      }
+
+      const blob = await resp.blob();
+      const disp = resp.headers.get("content-disposition") || "";
+      const nameMatch = disp.match(/filename="([^"]+)"/i);
+      const dlName = nameMatch ? nameMatch[1] : `manuscript_cleaned.${exportFormat}`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = dlName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast(`Downloaded ${dlName}`);
+    } catch (err) {
+      showToast(`Export failed: ${err.message}`);
+    } finally {
+      triggerBtn.disabled = false;
+      if (!triggerBtn.dataset.copied) {
+        triggerBtn.textContent = origText;
+      }
+    }
+  }
+
+  function renderRemediationSection(beforePct, afterPct, retriedCount) {
+    const slot = $("#plag-remediation-slot");
+    if (!slot) return;
+    slot.innerHTML = "";
+
+    const revList = Array.from(currentPlagState.revisions.values()).sort(
+      (a, b) => a.chunk_index - b.chunk_index
+    );
+    if (!revList.length) return;
+
+    const srcFmt = currentPlagState.sourceFormat || "txt";
+    const primaryFmt = srcFmt === "txt" ? "txt" : "docx";
+    const primaryLabel =
+      srcFmt === "pdf"
+        ? "Download clean .docx"
+        : srcFmt === "docx"
+        ? "Download clean .docx"
+        : "Download clean .txt";
+    const altFmt = primaryFmt === "docx" ? "txt" : "docx";
+    const altLabel = altFmt === "docx" ? "Download .docx" : "Download .txt";
+
+    const section = el("section", { id: "plag-revisions", class: "section-block" }, [
+      el("div", { class: "section-heading" }, [
+        el("h2", { text: "Revised passages & clean export" }),
+        el("span", { class: "section-count", text: `${revList.length} ${revList.length === 1 ? "passage" : "passages"} revised` }),
+      ]),
+      el("div", { class: "remediation-banner" }, [
+        el("div", { class: "remediation-banner-top" }, [
+          el("div", { class: "score-transition" }, [
+            el("span", { class: "score-before", text: `${pctFmt.format(beforePct)}% flagged` }),
+            el("span", { class: "score-arrow", text: "→", "aria-hidden": "true" }),
+            el("span", { class: "score-after", text: `${pctFmt.format(afterPct)}% flagged` }),
+            el("span", {
+              class: "score-caption",
+              text: retriedCount > 0
+                ? `Verified locally (${retriedCount} auto-refined to clear residual overlap)`
+                : "Verified locally via MinHash & n-gram similarity ($0 API cost)",
+            }),
+          ]),
+          el("div", { class: "export-actions" }, [
+            el("button", {
+              type: "button",
+              class: "btn-primary",
+              text: primaryLabel,
+              onclick: (e) => downloadCleanDocument(primaryFmt, e.currentTarget),
+            }),
+            el("button", {
+              type: "button",
+              class: "btn-secondary",
+              text: altLabel,
+              onclick: (e) => downloadCleanDocument(altFmt, e.currentTarget),
+            }),
+            el("button", {
+              type: "button",
+              class: "btn-secondary",
+              text: "Copy full clean text",
+              onclick: (e) => downloadCleanDocument("text", e.currentTarget),
+            }),
+          ]),
+        ]),
+        srcFmt === "pdf"
+          ? el("p", {
+              class: "field-hint",
+              text: "PDF uploads export as a clean, editable .docx (or .txt) so rewritten paragraphs stay cleanly formatted without overflowing columns.",
+            })
+          : srcFmt === "docx"
+          ? el("p", {
+              class: "field-hint",
+              text: "Export patches only the revised paragraphs in your original .docx while preserving headings, tables, margins, and dominant fonts.",
+            })
+          : null,
+      ]),
+    ]);
+
+    const cardList = el("div", { class: "match-list" });
+    for (const rev of revList) {
+      const beforeSim = `${intFmt.format(Math.round((rev.before_similarity ?? 0) * 100))}%`;
+      const afterSim = `${intFmt.format(Math.round((rev.after_similarity ?? 0) * 100))}%`;
+
+      const card = el("article", {
+        class: `remediation-card${rev.keepOriginal ? " is-kept-original" : ""}`,
+      });
+      const editor = el("textarea", {
+        class: "revised-editor",
+        rows: "4",
+        disabled: rev.keepOriginal,
+        "aria-label": `Revised text for passage ${rev.chunk_index + 1}`,
+      });
+      editor.value = rev.revised_text;
+      editor.addEventListener("input", () => {
+        rev.revised_text = editor.value;
+      });
+
+      const keepCheckbox = el("input", {
+        type: "checkbox",
+        checked: rev.keepOriginal,
+      });
+      keepCheckbox.addEventListener("change", () => {
+        rev.keepOriginal = keepCheckbox.checked;
+        editor.disabled = rev.keepOriginal;
+        card.classList.toggle("is-kept-original", rev.keepOriginal);
+      });
+
+      card.appendChild(
+        el("div", { class: "match-head" }, [
+          el("div", { class: "match-head-left" }, [
+            el("span", { class: "match-chunk-label", text: `Passage ${rev.chunk_index + 1}` }),
+            el("span", { class: "sim-drop-pill", text: `${beforeSim} → ${afterSim}` }),
+          ]),
+          el("label", { class: "keep-toggle" }, [
+            keepCheckbox,
+            el("span", { text: "Keep original" }),
+          ]),
+        ])
+      );
+
+      card.appendChild(
+        el("div", { class: "compare-grid" }, [
+          el("div", { class: "compare-col" }, [
+            el("p", { class: "compare-label", text: "Original flagged passage" }),
+            el("p", { class: "compare-excerpt", text: rev.original_text || "" }),
+          ]),
+          el("div", { class: "compare-col" }, [
+            el("p", { class: "compare-label", text: "Revised passage (editable)" }),
+            editor,
+          ]),
+        ])
+      );
+
+      if (rev.matched_source || rev.matched_doi) {
+        card.appendChild(
+          el("div", { class: "match-footer" }, [
+            el("div", { class: "match-source-line" }, [
+              el("span", { text: "De-duplicated against:" }),
+              safeUrl(rev.matched_doi)
+                ? el("a", {
+                    href: rev.matched_doi,
+                    target: "_blank",
+                    rel: "noopener noreferrer",
+                    text: rev.matched_source || shortDoiLabel(rev.matched_doi),
+                  })
+                : el("strong", { text: rev.matched_source || "Source" }),
+            ]),
+          ])
+        );
+      }
+
+      cardList.appendChild(card);
+    }
+
+    section.appendChild(cardList);
+    slot.appendChild(section);
+  }
+
+  async function triggerRemediation(chunkIndices = null, triggerBtn = null) {
+    if (!currentPlagState.scanId) {
+      showToast("Re-upload your manuscript to run automated fixes.");
+      return;
+    }
+
+    const origLabel = triggerBtn ? triggerBtn.textContent : "";
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.textContent = "Rewriting…";
+    }
+    const fixAllBtn = $("#plag-fix-all-btn");
+    if (fixAllBtn && fixAllBtn !== triggerBtn) fixAllBtn.disabled = true;
+
+    try {
+      const resp = await fetch("/remediate-plagiarism", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scan_id: currentPlagState.scanId,
+          intensity: currentPlagState.intensity,
+          chunk_indices: chunkIndices,
+        }),
+      });
+      if (!resp.ok) throw new Error(await extractErrorDetail(resp));
+      const res = await resp.json();
+
+      for (const rev of res.revisions || []) {
+        currentPlagState.revisions.set(rev.chunk_index, {
+          ...rev,
+          keepOriginal: false,
+        });
+      }
+
+      renderRemediationSection(
+        res.before_flagged_percentage,
+        res.after_flagged_percentage,
+        res.retried_count || 0
+      );
+
+      const slot = $("#plag-revisions");
+      if (slot) slot.scrollIntoView({ behavior: "smooth", block: "start" });
+      showToast(
+        chunkIndices
+          ? `Fixed passage ${chunkIndices[0] + 1}`
+          : `Fixed ${res.revisions?.length || 0} flagged passages`
+      );
+    } catch (err) {
+      showToast(`Fix failed: ${err.message}`);
+    } finally {
+      if (triggerBtn) {
+        triggerBtn.disabled = false;
+        triggerBtn.textContent = origLabel;
+      }
+      if (fixAllBtn) fixAllBtn.disabled = false;
+    }
+  }
+
   function renderPlagResults(data, filename) {
     const container = $("#plag-results");
     container.innerHTML = "";
@@ -1162,6 +1449,13 @@
       showError("plag", "Could not analyze this manuscript", data.error);
       return;
     }
+
+    currentPlagState = {
+      scanId: data.scan_id || null,
+      sourceFormat: data.source_format || getFileExtLabel(filename || "draft.txt").toLowerCase(),
+      intensity: currentPlagState.intensity || "balanced",
+      revisions: new Map(),
+    };
 
     const matches = Array.isArray(data.matches) ? data.matches : [];
     const related = Array.isArray(data.related_citations) ? data.related_citations : [];
@@ -1179,6 +1473,54 @@
     const pctClear = Math.max(0, 100 - pctExact - pctPara - pctRelated);
 
     container.appendChild(makePrintColophon("Manuscript Originality Report"));
+
+    let balancedBtn = null;
+    let deepBtn = null;
+    const setIntensity = (mode) => {
+      currentPlagState.intensity = mode;
+      if (balancedBtn) balancedBtn.setAttribute("aria-pressed", String(mode === "balanced"));
+      if (deepBtn) deepBtn.setAttribute("aria-pressed", String(mode === "deep"));
+    };
+
+    let remediationBar = null;
+    if (flaggedPct > 0 && currentPlagState.scanId) {
+      balancedBtn = el("button", {
+        type: "button",
+        class: "seg-btn",
+        text: "Balanced academic",
+        "aria-pressed": String(currentPlagState.intensity === "balanced"),
+        onclick: () => setIntensity("balanced"),
+      });
+      deepBtn = el("button", {
+        type: "button",
+        class: "seg-btn",
+        text: "Deep restructure",
+        "aria-pressed": String(currentPlagState.intensity === "deep"),
+        onclick: () => setIntensity("deep"),
+      });
+
+      remediationBar = el("div", { class: "remediation-bar" }, [
+        el("div", { class: "remediation-controls" }, [
+          el("span", { class: "query-caption", text: "Rewrite intensity:" }),
+          el("div", { class: "segmented-control", role: "group", "aria-label": "Rewrite intensity" }, [
+            balancedBtn,
+            deepBtn,
+          ]),
+        ]),
+        el("button", {
+          id: "plag-fix-all-btn",
+          type: "button",
+          class: "btn-primary",
+          text: "Fix flagged sections",
+          onclick: (e) => triggerRemediation(null, e.currentTarget),
+        }),
+      ]);
+    } else if (flaggedPct > 0 && !currentPlagState.scanId) {
+      remediationBar = el("p", {
+        class: "field-hint field-note",
+        text: "Re-upload this file to generate automated fixes and download a clean manuscript.",
+      });
+    }
 
     container.appendChild(
       el("article", { id: "plag-summary", class: "report-header" }, [
@@ -1259,8 +1601,11 @@
             ])
           : null,
         data.note ? el("p", { class: "field-hint field-note", text: data.note }) : null,
+        remediationBar,
       ])
     );
+
+    container.appendChild(el("div", { id: "plag-remediation-slot" }));
 
     // Flagged matches
     const matchSection = el("section", { id: "plag-matches", class: "section-block" }, [
@@ -1280,7 +1625,12 @@
       const list = el("div", { class: "match-list" });
       matches.forEach((m, idx) => {
         const variant = m.match_type === "exact_or_patchwork" ? "exact" : "para";
-        list.appendChild(buildMatchCard(m, variant, idx));
+        list.appendChild(
+          buildMatchCard(m, variant, idx, {
+            scanId: currentPlagState.scanId,
+            onFixChunk: (chunkIdx, btn) => triggerRemediation([chunkIdx], btn),
+          })
+        );
       });
       matchSection.appendChild(list);
     }
