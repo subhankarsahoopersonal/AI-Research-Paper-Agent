@@ -1229,15 +1229,30 @@
     }
   }
 
+  function autoSizeEditor(textarea) {
+    if (!textarea) return;
+    textarea.style.height = "auto";
+    textarea.style.height = `${textarea.scrollHeight + 2}px`;
+  }
+
+  window.addEventListener("resize", () => {
+    $$(".revised-editor").forEach(autoSizeEditor);
+  });
+
   function renderRemediationSection(beforePct, afterPct, retriedCount) {
     const slot = $("#plag-remediation-slot");
+    const tocRev = $("#plag-toc-revisions");
     if (!slot) return;
     slot.innerHTML = "";
 
     const revList = Array.from(currentPlagState.revisions.values()).sort(
       (a, b) => a.chunk_index - b.chunk_index
     );
-    if (!revList.length) return;
+    if (tocRev) tocRev.hidden = revList.length === 0;
+    if (!revList.length) {
+      observeToc("plag-toc", ["plag-summary", "plag-matches", "plag-related"]);
+      return;
+    }
 
     const srcFmt = currentPlagState.sourceFormat || "txt";
     const primaryFmt = srcFmt === "txt" ? "txt" : "docx";
@@ -1304,22 +1319,56 @@
     ]);
 
     const cardList = el("div", { class: "match-list" });
+    const editorsToSize = [];
+
     for (const rev of revList) {
       const beforeSim = `${intFmt.format(Math.round((rev.before_similarity ?? 0) * 100))}%`;
       const afterSim = `${intFmt.format(Math.round((rev.after_similarity ?? 0) * 100))}%`;
+      const shared4 = Array.isArray(rev.remaining_shared_4grams) ? rev.remaining_shared_4grams : [];
+      const hasResidual = shared4.length > 0 || (rev.post_lexical_sim ?? 0) >= 0.32 || (rev.post_semantic_sim ?? 0) >= 0.68;
+
+      if (typeof rev.ai_revised_text !== "string") {
+        rev.ai_revised_text = rev.revised_text;
+      }
 
       const card = el("article", {
-        class: `remediation-card${rev.keepOriginal ? " is-kept-original" : ""}`,
+        class: `remediation-card${hasResidual ? " is-residual" : ""}${rev.keepOriginal ? " is-kept-original" : ""}`,
       });
+
+      const editStatus = el("span", { class: "edit-hint", text: "Click to edit" });
+      const resetBtn = el("button", {
+        type: "button",
+        class: "icon-btn",
+        text: "Reset",
+        hidden: rev.revised_text === rev.ai_revised_text,
+      });
+
       const editor = el("textarea", {
         class: "revised-editor",
-        rows: "4",
+        rows: "1",
         disabled: rev.keepOriginal,
         "aria-label": `Revised text for passage ${rev.chunk_index + 1}`,
       });
       editor.value = rev.revised_text;
+
+      const syncEditStatus = () => {
+        const modified = editor.value.trim() !== rev.ai_revised_text.trim();
+        editStatus.textContent = modified ? "Edited" : "Click to edit";
+        resetBtn.hidden = !modified;
+      };
+      syncEditStatus();
+
       editor.addEventListener("input", () => {
         rev.revised_text = editor.value;
+        autoSizeEditor(editor);
+        syncEditStatus();
+      });
+
+      resetBtn.addEventListener("click", () => {
+        rev.revised_text = rev.ai_revised_text;
+        editor.value = rev.ai_revised_text;
+        autoSizeEditor(editor);
+        syncEditStatus();
       });
 
       const keepCheckbox = el("input", {
@@ -1336,7 +1385,13 @@
         el("div", { class: "match-head" }, [
           el("div", { class: "match-head-left" }, [
             el("span", { class: "match-chunk-label", text: `Passage ${rev.chunk_index + 1}` }),
-            el("span", { class: "sim-drop-pill", text: `${beforeSim} → ${afterSim}` }),
+            el("span", {
+              class: `sim-drop-pill${hasResidual ? " is-residual" : ""}`,
+              text: `${beforeSim} → ${afterSim}`,
+            }),
+            hasResidual
+              ? el("span", { class: "badge badge-amber", text: "Needs quick tweak" })
+              : null,
           ]),
           el("label", { class: "keep-toggle" }, [
             keepCheckbox,
@@ -1352,35 +1407,51 @@
             el("p", { class: "compare-excerpt", text: rev.original_text || "" }),
           ]),
           el("div", { class: "compare-col" }, [
-            el("p", { class: "compare-label", text: "Revised passage (editable)" }),
+            el("div", { class: "compare-label-row" }, [
+              el("p", { class: "compare-label", text: "Revised passage" }),
+              el("div", { class: "edit-actions" }, [editStatus, resetBtn]),
+            ]),
             editor,
           ]),
         ])
       );
 
+      const footerNodes = [];
+      if (shared4.length) {
+        footerNodes.push(
+          el("p", {
+            class: "residual-note",
+            text: `Remaining phrase overlap to reword: "${shared4.join('", "')}"`,
+          })
+        );
+      }
       if (rev.matched_source || rev.matched_doi) {
-        card.appendChild(
-          el("div", { class: "match-footer" }, [
-            el("div", { class: "match-source-line" }, [
-              el("span", { text: "De-duplicated against:" }),
-              safeUrl(rev.matched_doi)
-                ? el("a", {
-                    href: rev.matched_doi,
-                    target: "_blank",
-                    rel: "noopener noreferrer",
-                    text: rev.matched_source || shortDoiLabel(rev.matched_doi),
-                  })
-                : el("strong", { text: rev.matched_source || "Source" }),
-            ]),
+        footerNodes.push(
+          el("div", { class: "match-source-line" }, [
+            el("span", { text: "De-duplicated against:" }),
+            safeUrl(rev.matched_doi)
+              ? el("a", {
+                  href: rev.matched_doi,
+                  target: "_blank",
+                  rel: "noopener noreferrer",
+                  text: rev.matched_source || shortDoiLabel(rev.matched_doi),
+                })
+              : el("strong", { text: rev.matched_source || "Source" }),
           ])
         );
       }
+      if (footerNodes.length) {
+        card.appendChild(el("div", { class: "match-footer" }, footerNodes));
+      }
 
       cardList.appendChild(card);
+      editorsToSize.push(editor);
     }
 
     section.appendChild(cardList);
     slot.appendChild(section);
+    requestAnimationFrame(() => editorsToSize.forEach(autoSizeEditor));
+    observeToc("plag-toc", ["plag-summary", "plag-revisions", "plag-matches", "plag-related"]);
   }
 
   async function triggerRemediation(chunkIndices = null, triggerBtn = null) {
@@ -1606,6 +1677,8 @@
     );
 
     container.appendChild(el("div", { id: "plag-remediation-slot" }));
+    const tocRev = $("#plag-toc-revisions");
+    if (tocRev) tocRev.hidden = true;
 
     // Flagged matches
     const matchSection = el("section", { id: "plag-matches", class: "section-block" }, [
